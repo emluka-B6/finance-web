@@ -353,9 +353,8 @@ def parse_arguments() -> argparse.Namespace:
             "requests-plain",
             "sdk-web",
             "sdk-plain",
-            "all",
         ],
-        default="all",
+        default="requests-web",
         help="Which implementation to exercise (default: %(default)s)",
     )
     return parser.parse_args()
@@ -370,12 +369,7 @@ def main() -> int:
         "sdk-plain": approach_sdk_plain,
     }
 
-    if args.approach == "all":
-        for name, fn in approaches.items():
-            print()
-            fn(args.prompt)
-    else:
-        approaches[args.approach](args.prompt)
+    approaches[args.approach](args.prompt)
     return 0
 
 

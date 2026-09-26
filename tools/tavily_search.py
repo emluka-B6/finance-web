@@ -194,8 +194,8 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument(
         "--approach",
-        choices=["requests", "sdk", "all"],
-        default="all",
+        choices=["requests", "sdk"],
+        default="requests",
         help="Tavily implementation to exercise (default: %(default)s)",
     )
     parser.add_argument(
@@ -209,13 +209,8 @@ def parse_arguments() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_arguments()
-    approaches = (
-        ["requests", "sdk"] if args.approach == "all" else [args.approach]
-    )
-
-    for approach in approaches:
-        print()
-        run_search(args.prompt, approach=approach, max_results=args.max_results)
+    print()
+    run_search(args.prompt, approach=args.approach, max_results=args.max_results)
     return 0
 
 

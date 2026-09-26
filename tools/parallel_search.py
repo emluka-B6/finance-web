@@ -385,8 +385,8 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument(
         "--approach",
-        choices=["requests", "sdk", "all"],
-        default="all",
+        choices=["requests", "sdk"],
+        default="requests",
         help="Parallel implementation to exercise (default: %(default)s)",
     )
     parser.add_argument(
@@ -439,20 +439,17 @@ def main() -> int:
     after_date = args.after_date
     if after_date is None and args.news is not None:
         after_date = news_after_date(args.news)
-    approaches = ["requests", "sdk"] if args.approach == "all" else [args.approach]
-
-    for approach in approaches:
-        print()
-        run_search(
-            args.objective,
-            args.queries,
-            approach=approach,
-            mode=args.mode,
-            max_results=args.max_results,
-            after_date=after_date,
-            location=args.location,
-            live=args.live,
-        )
+    print()
+    run_search(
+        args.objective,
+        args.queries,
+        approach=args.approach,
+        mode=args.mode,
+        max_results=args.max_results,
+        after_date=after_date,
+        location=args.location,
+        live=args.live,
+    )
     return 0
 
 

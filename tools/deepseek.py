@@ -337,9 +337,8 @@ def parse_arguments() -> argparse.Namespace:
         choices=[
             "requests-chat",
             "sdk-chat",
-            "all",
         ],
-        default="all",
+        default="requests-chat",
         help="Which implementation to exercise (default: %(default)s)",
     )
     parser.add_argument(
@@ -369,12 +368,7 @@ def main() -> int:
         "queries": args.queries,
     }
 
-    if args.approach == "all":
-        for fn in approaches.values():
-            print()
-            fn(args.prompt, **options)
-    else:
-        approaches[args.approach](args.prompt, **options)
+    approaches[args.approach](args.prompt, **options)
     return 0
 
 
