@@ -17,7 +17,9 @@ Latest news: the Search API limits results by publication date through
 below) and can skip cached index content for fresher pages through
 ``advanced_settings.fetch_policy`` (``--live``).
 
-Two search implementations are provided:
+Two search implementations are provided; ``tools/deepseek.py`` reuses them for
+its grounded-answer approaches, while running this module exercises them on
+their own and prints the raw results:
 
 1. ``requests`` -- raw ``POST https://api.parallel.ai/v1/search`` (``x-api-key``).
 2. ``sdk``      -- the ``parallel-web`` SDK (``from parallel import Parallel``).
@@ -39,6 +41,16 @@ import os
 
 import requests
 from dotenv import load_dotenv
+
+# Shared result formatting, so this tool prints sources the same way as
+# ``tools/tavily_search.py`` and ``tools/deepseek.py``. Running
+# ``python tools/parallel_search.py`` puts ``tools/`` on ``sys.path``, so the
+# bare import resolves; importing this module as ``tools.parallel_search``
+# needs the fallback below.
+try:  # ``python tools/parallel_search.py``
+    import search_format
+except ImportError:  # ``import tools.parallel_search``
+    from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
 load_dotenv()
@@ -161,39 +173,56 @@ def build_payload(
     return payload
 
 
-def print_results_detail(search_payload: dict) -> None:
-    """Print a compact date/title/url line for every result found."""
-    results = search_payload.get("results", [])
-    print(f"Results found:\n {len(results)}")
-    for r in results:
-        print(
-            f'date: {r.get("publish_date")}, title: {r.get("title")}, '
-            f'\n                  url: {r.get("url")}'
-        )
-
-
 def _excerpt_text(result: dict) -> str:
     """Join a result's ``excerpts`` list into a single line."""
     excerpts = result.get("excerpts") or []
     return " ... ".join(str(excerpt).replace("\n", " ") for excerpt in excerpts)
 
 
-def print_sources(search_payload: dict, max_chars: int = 600) -> None:
-    """Print Parallel results as numbered title/url/excerpt entries."""
-    for i, result in enumerate(search_payload.get("results", []), 1):
-        print(f"[{i}] {result.get('title', '')}")
-        print(f"    {result.get('url', '')}")
-        print(f"    {_excerpt_text(result)[:max_chars]}")
+def print_sources(search_payload: dict, max_content: int = 600) -> None:
+    """Print each Parallel result as its own separated, numbered source block."""
+    search_format.print_sources(
+        (
+            {
+                "title": result.get("title", ""),
+                "date": result.get("publish_date"),
+                "url": result.get("url", ""),
+                "text": _excerpt_text(result),
+            }
+            for result in search_payload.get("results", [])
+        ),
+        max_chars=max_content,
+    )
+
+
+def _format_usage_entry(entry) -> str:
+    """Render one usage/warning entry as ``key=value`` pairs instead of a dict."""
+    if isinstance(entry, dict):
+        return ", ".join(f"{key}={value}" for key, value in entry.items())
+    return str(entry)
 
 
 def print_usage(search_payload: dict) -> None:
-    """Print input-validation warnings and the billed usage entries, if any."""
+    """Print input-validation warnings and the billed usage entries, if any.
+
+    Parallel bills per SKU, so ``usage`` is a list like
+    ``[{"name": "sku_search", "count": 1}]``; printing it as ``name=...,
+    count=...`` lines makes clear what the numbers are.
+    """
     warnings = search_payload.get("warnings")
     if warnings:
-        print(f"\n--- Warnings ---\n {warnings}")
+        if isinstance(warnings, dict):
+            warnings = [warnings]
+        print("\n--- Warnings (input validation) ---")
+        for warning in warnings:
+            print(f" {_format_usage_entry(warning)}")
     usage = search_payload.get("usage")
     if usage:
-        print(f"\n--- Usage ---\n {usage}")
+        if isinstance(usage, dict):
+            usage = [usage]
+        print("\n--- Usage (billed) ---")
+        for entry in usage:
+            print(f" {_format_usage_entry(entry)}")
 
 
 # --------------------------------------------------------------------------- #
@@ -333,7 +362,6 @@ def run_search(
         location=location,
         live=live,
     )
-    print_results_detail(search_payload)
     print("\n--- Sources ---")
     print_sources(search_payload)
     print_usage(search_payload)

@@ -10,17 +10,17 @@ are supported and selected with ``--web-provider``:
 * ``parallel`` -- ``tools/parallel_search.py``; returns relevance-ranked
   ``excerpts`` but no answer, so only the raw results feed DeepSeek.
 
-Four approaches are demonstrated, crossing two dimensions -- the provider's
-search implementation (``requests`` vs its SDK, both imported from the provider
-module) and the surface (full grounded answer vs raw search results):
+Two approaches are demonstrated, differing only in how the provider is called
+(``requests`` vs its SDK, both imported from the provider module); both finish
+with a grounded DeepSeek answer:
 
-1. ``requests-chat``   -- provider via ``requests``, then a grounded DeepSeek answer.
-2. ``requests-search`` -- provider via ``requests``, raw results only (no LLM).
-3. ``sdk-chat``        -- provider via its SDK, then a grounded DeepSeek answer.
-4. ``sdk-search``      -- provider via its SDK, raw results only (no LLM).
+1. ``requests-chat`` -- provider via ``requests``, then a grounded DeepSeek answer.
+2. ``sdk-chat``      -- provider via its SDK, then a grounded DeepSeek answer.
 
 DeepSeek chat stays on ``requests`` in every approach because DeepSeek ships no
-official Python SDK (its API is OpenAI-compatible).
+official Python SDK (its API is OpenAI-compatible). Raw provider results, without
+DeepSeek, are printed by the provider modules themselves, so they are not
+duplicated here.
 
 Environment variables (see the project ``.env``):
 
@@ -32,7 +32,7 @@ Environment variables (see the project ``.env``):
 Usage::
 
     python tools/deepseek.py --approach requests-chat --prompt "Who won Euro 2024?"
-    python tools/deepseek.py --web-provider parallel --approach sdk-search
+    python tools/deepseek.py --web-provider parallel --approach sdk-chat
 
     # Raw provider results only, without DeepSeek:
     python tools/tavily_search.py --approach sdk
@@ -51,9 +51,11 @@ from dotenv import load_dotenv
 # as ``tools.deepseek`` from the project root needs the fallback below.
 try:  # ``python tools/deepseek.py``
     import parallel_search
+    import search_format
     import tavily_search
 except ImportError:  # ``import tools.deepseek``
     from tools import parallel_search
+    from tools import search_format
     from tools import tavily_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -162,42 +164,37 @@ def print_web_summary(
     web_provider: str = DEFAULT_WEB_PROVIDER,
     max_chars: int = 600,
 ) -> None:
-    """Print the provider's own summary/details, if it returns any.
+    """Print the provider's own short summary, if it returns one.
 
-    Tavily returns an LLM-generated ``answer``; Parallel has no answer field and
-    instead reports billed ``usage`` and validation ``warnings``.
+    Only Tavily returns an LLM-generated ``answer``. Parallel has no answer
+    field; its billed ``usage`` and validation ``warnings`` are provider
+    metadata and are printed after the source list instead (see
+    ``print_web_usage``).
     """
     if web_provider == "tavily":
         print(f"Tavily summary:\n {search_payload.get('answer', '')[:max_chars]}")
-    elif web_provider == "parallel":
+
+
+def print_web_usage(
+    search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
+) -> None:
+    """Print provider metadata/billing, if the provider reports any."""
+    if web_provider == "parallel":
         parallel_search.print_usage(search_payload)
 
 
 def print_web_results_detail(
     search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
 ) -> None:
-    """Print a compact date/title/url line for every result found."""
-    results = search_payload.get("results", [])
-    print(f"Sources found:\n {len(results)}")
-    for normalised in _normalise_results(search_payload, web_provider):
-        print(
-            f'date: {normalised["date"]}, title: {normalised["title"]}, '
-            f'\n                  url: {normalised["url"]}'
-        )
+    """Print a numbered date/title/url block for every result found.
 
-
-def print_web_sources(
-    search_payload: dict,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-    max_chars: int = 600,
-) -> None:
-    """Print results as numbered title/url/text entries."""
-    for i, normalised in enumerate(
-        _normalise_results(search_payload, web_provider), 1
-    ):
-        print(f"[{i}] {normalised['title']}")
-        print(f"    {normalised['url']}")
-        print(f"    {normalised['text'][:max_chars]}")
+    The source content is deliberately left out: it is sent to DeepSeek as
+    context, not dumped to the console. Run the provider modules directly to
+    inspect the raw results and their content.
+    """
+    search_format.print_sources(
+        _normalise_results(search_payload, web_provider), include_text=False
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -260,7 +257,7 @@ def deepseek_answer_requests(
 
 
 # --------------------------------------------------------------------------- #
-# Comparison approaches (provider-agnostic)
+# Grounded chat approaches (provider-agnostic)
 # --------------------------------------------------------------------------- #
 def _run_approach(
     prompt: str,
@@ -268,20 +265,14 @@ def _run_approach(
     search_approach: str,
     max_results: int | None,
     queries,
-    with_chat: bool,
 ) -> None:
-    """Run one search surface for the selected provider.
+    """Search with one provider implementation, then ask DeepSeek to answer.
 
     ``search_approach`` is the provider-local implementation (``"requests"`` or
-    ``"sdk"``) and ``with_chat`` picks the surface: a full grounded DeepSeek
-    answer, or the raw provider results only.
+    ``"sdk"``).
     """
-    surface = "chat" if with_chat else "search"
     print("=" * 70)
-    print(
-        f"Approach: {search_approach}-{surface} "
-        f"({web_provider} {search_approach})"
-    )
+    print(f"Approach: {search_approach}-chat ({web_provider} {search_approach})")
     print("=" * 70)
 
     print(f"\nSearching {web_provider} ({search_approach}) for:\n {prompt!r}")
@@ -294,12 +285,8 @@ def _run_approach(
     )
     print_web_summary(search_payload, web_provider)
 
-    if not with_chat:
-        print("\n--- Sources ---")
-        print_web_sources(search_payload, web_provider)
-        return
-
     print_web_results_detail(search_payload, web_provider)
+    print_web_usage(search_payload, web_provider)
     print(f"\nAsking DeepSeek ({DEEPSEEK_MODEL})...")
     answer = deepseek_answer_requests(prompt, search_payload, web_provider)
     print("\n--- DeepSeek answer ---")
@@ -312,22 +299,8 @@ def approach_requests_chat(
     max_results: int | None = None,
     queries=None,
 ) -> None:
-    """``requests`` search, then a grounded DeepSeek answer via requests."""
-    _run_approach(
-        prompt, web_provider, "requests", max_results, queries, with_chat=True
-    )
-
-
-def approach_requests_search(
-    prompt: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-    max_results: int | None = None,
-    queries=None,
-) -> None:
-    """``requests`` search, printing raw results (no LLM answer)."""
-    _run_approach(
-        prompt, web_provider, "requests", max_results, queries, with_chat=False
-    )
+    """Provider via ``requests``, then a grounded DeepSeek answer."""
+    _run_approach(prompt, web_provider, "requests", max_results, queries)
 
 
 def approach_sdk_chat(
@@ -336,22 +309,8 @@ def approach_sdk_chat(
     max_results: int | None = None,
     queries=None,
 ) -> None:
-    """SDK search, then a grounded DeepSeek answer via requests."""
-    _run_approach(
-        prompt, web_provider, "sdk", max_results, queries, with_chat=True
-    )
-
-
-def approach_sdk_search(
-    prompt: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-    max_results: int | None = None,
-    queries=None,
-) -> None:
-    """SDK search, printing raw results (no LLM answer)."""
-    _run_approach(
-        prompt, web_provider, "sdk", max_results, queries, with_chat=False
-    )
+    """Provider via its SDK, then a grounded DeepSeek answer."""
+    _run_approach(prompt, web_provider, "sdk", max_results, queries)
 
 
 # --------------------------------------------------------------------------- #
@@ -377,9 +336,7 @@ def parse_arguments() -> argparse.Namespace:
         "--approach",
         choices=[
             "requests-chat",
-            "requests-search",
             "sdk-chat",
-            "sdk-search",
             "all",
         ],
         default="all",
@@ -404,9 +361,7 @@ def main() -> int:
     args = parse_arguments()
     approaches = {
         "requests-chat": approach_requests_chat,
-        "requests-search": approach_requests_search,
         "sdk-chat": approach_sdk_chat,
-        "sdk-search": approach_sdk_search,
     }
     options = {
         "web_provider": args.web_provider,

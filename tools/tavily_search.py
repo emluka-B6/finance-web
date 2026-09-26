@@ -10,8 +10,9 @@ This file is deliberately **not** called ``tavily.py``: a script at
 ``python tools/tavily.py``), which is exactly the conflict ``tools/zai.py`` had
 with the ``zai`` package before it was renamed to ``tools/glm.py``.
 
-Two search implementations are provided, which ``tools/deepseek.py`` crosses
-with a full grounded answer vs raw results:
+Two search implementations are provided; ``tools/deepseek.py`` reuses them for
+its grounded-answer approaches, while running this module exercises them on
+their own and prints the raw results:
 
 1. ``requests`` -- raw ``POST https://api.tavily.com/search`` with a Bearer token.
 2. ``sdk``      -- the ``tavily-python`` SDK (``TavilyClient.search``).
@@ -31,6 +32,16 @@ import os
 
 import requests
 from dotenv import load_dotenv
+
+# Shared result formatting, so this tool prints sources the same way as
+# ``tools/parallel_search.py`` and ``tools/deepseek.py``. Running
+# ``python tools/tavily_search.py`` puts ``tools/`` on ``sys.path``, so the bare
+# import resolves; importing this module as ``tools.tavily_search`` needs the
+# fallback below.
+try:  # ``python tools/tavily_search.py``
+    import search_format
+except ImportError:  # ``import tools.tavily_search``
+    from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
 load_dotenv()
@@ -68,23 +79,24 @@ def print_tavily_summary(search_payload: dict, max_chars: int = 600) -> None:
     print(f"Tavily summary:\n {search_payload.get('answer', '')[:max_chars]}")
 
 
-def print_results_detail(search_payload: dict) -> None:
-    """Print a compact date/title/url/score line for every result found."""
-    results = search_payload.get("results", [])
-    print(f"Sources found:\n {len(results)}")
-    for r in results:
-        print(
-            f'date: {r.get("published_date")}, title: {r.get("title")}, '
-            f'\n                  url: {r.get("url")}, score: {r.get("score")}'
+def print_sources(search_payload: dict) -> None:
+    """Print each Tavily result as its own separated, numbered source block."""
+    search_format.print_sources(
+        (
+            {
+                "title": result.get("title", ""),
+                "date": result.get("published_date"),
+                "url": result.get("url", ""),
+                "note": (
+                    f"score {result['score']}"
+                    if result.get("score") is not None
+                    else None
+                ),
+                "text": result.get("content", ""),
+            }
+            for result in search_payload.get("results", [])
         )
-
-
-def print_sources(search_payload: dict, max_content: int = 600) -> None:
-    """Print Tavily results as numbered title/url/summary entries."""
-    for i, result in enumerate(search_payload.get("results", []), 1):
-        print(f"[{i}] {result.get('title', '')}")
-        print(f"    {result.get('url', '')}")
-        print(f"    {result.get('content', '')[:max_content]}")
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -167,7 +179,6 @@ def run_search(query: str, approach: str = "requests", max_results: int = 5) -> 
     print(f"\nSearching Tavily ({approach}) for:\n {query!r}")
     search_payload = search(query, approach=approach, max_results=max_results)
     print_tavily_summary(search_payload)
-    print_results_detail(search_payload)
     print("\n--- Sources ---")
     print_sources(search_payload)
 
