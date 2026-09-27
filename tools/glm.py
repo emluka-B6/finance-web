@@ -15,24 +15,30 @@ Z.ai has native web search. Two surfaces are available:
   results (title/url/summary) without an LLM answer (search engine
   ``search-prime``).
 
-Four approaches are demonstrated, crossing two dimensions -- implementation
-(``requests`` vs the official ``zai-sdk``) and surface (Web Search in Chat vs
-the standalone Web Search API):
+Only the **Web Search in Chat** surface is exercised here; the standalone Web
+Search API lives in ``tools/glm_search.py`` (drawn up with the same API as
+``tools/tavily_search.py`` and ``tools/parallel_search.py``). This tool still
+uses ``glm_search`` -- it borrows that module's API config, SDK client, and
+source formatting to print the pages its chat search read.
 
-1. ``requests-chat``   -- Web Search in Chat via raw HTTP.
-2. ``requests-search`` -- standalone Web Search API via raw HTTP.
-3. ``sdk-chat``        -- Web Search in Chat via the ``zai-sdk``.
-4. ``sdk-search``      -- standalone Web Search API via the ``zai-sdk``.
+Two approaches are demonstrated, differing in the implementation (``requests``
+vs the official ``zai-sdk``):
+
+1. ``requests-chat`` -- Web Search in Chat via raw HTTP.
+2. ``sdk-chat``      -- Web Search in Chat via the ``zai-sdk``.
 
 Environment variables (see the project ``.env``):
 
     ZAI_API_KEY  Z.ai API key.
-    ZAI_MODEL    Model name (default: ``glm-5.3``).
+    ZAI_MODEL    Model name (default: ``glm-5.3-Flash``).
 
 Usage::
 
     python tools/glm.py --approach requests-chat --prompt "Who won Euro 2024?"
-    python tools/glm.py --approach sdk-search
+    python tools/glm.py --approach sdk-chat
+
+    # Standalone Web Search API, without the chat step:
+    python tools/glm_search.py --approach sdk
 """
 
 import argparse
@@ -42,13 +48,24 @@ import os
 import requests
 from dotenv import load_dotenv
 
+# The Z.ai API config and the standalone Web Search API live in their own
+# module so they can be reused -- and run on their own -- without this chat
+# wrapper, the same split ``tools/deepseek.py`` uses for Tavily/Parallel.
+# Running ``python tools/glm.py`` puts ``tools/`` on ``sys.path``, so the bare
+# import resolves; importing this module as ``tools.glm`` needs the fallback.
+try:  # ``python tools/glm.py``
+    import glm_search
+except ImportError:  # ``import tools.glm``
+    from tools import glm_search
+
 # Load .env into os.environ before reading keys, mirroring server/app.py.
 load_dotenv()
 
-ZAI_API_KEY = os.environ.get("ZAI_API_KEY", "")
-ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
+# The API key and base URL are shared with ``tools/glm_search.py``; the model
+# name is chat-only, so it stays here.
+ZAI_API_KEY = glm_search.ZAI_API_KEY
+ZAI_BASE_URL = glm_search.ZAI_BASE_URL
 ZAI_CHAT_URL = f"{ZAI_BASE_URL}/chat/completions"
-ZAI_WEB_SEARCH_URL = f"{ZAI_BASE_URL}/web_search"
 ZAI_MODEL = os.environ.get("ZAI_MODEL", "glm-5.3-Flash")
 
 # A question that benefits from live search grounding.
@@ -77,24 +94,6 @@ def _build_web_search_tool(query: str) -> dict:
 def _extract_chat_content(data: dict) -> str:
     """Pull the assistant text out of an OpenAI-compatible chat response."""
     return data["choices"][0]["message"]["content"]
-
-
-# --------------------------------------------------------------------------- #
-# Shared SDK helper
-# --------------------------------------------------------------------------- #
-def _get_zai_client():
-    """Build a ``ZaiClient``, with a helpful hint if the SDK isn't installed."""
-    try:
-        from zai import ZaiClient
-    except ImportError as exc:
-        raise SystemExit(
-            "The 'zai-sdk' package is not installed. "
-            "Install it with: pip install zai-sdk"
-        ) from exc
-
-    if not ZAI_API_KEY:
-        raise RuntimeError("ZAI_API_KEY is not set. Add it to .env first.")
-    return ZaiClient(api_key=ZAI_API_KEY)
 
 
 # --------------------------------------------------------------------------- #
@@ -135,53 +134,15 @@ def approach_requests_chat(prompt: str) -> None:
     print("\n--- Z.ai answer ---")
     print(_extract_chat_content(data))
 
+    print("\n--- Sources (pages read by the web_search tool) ---")
+    glm_search.print_chat_sources(data)
+
     print("\n--- Raw response (to inspect citations/search results) ---")
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
 # --------------------------------------------------------------------------- #
-# Approach 2: requests + standalone Web Search API
-# --------------------------------------------------------------------------- #
-def zai_web_search_api_requests(prompt: str, count: int = 5) -> dict:
-    """Call the standalone /web_search API (raw results, no LLM answer)."""
-    if not ZAI_API_KEY:
-        raise RuntimeError("ZAI_API_KEY is not set. Add it to .env first.")
-
-    response = requests.post(
-        ZAI_WEB_SEARCH_URL,
-        headers={
-            "Authorization": f"Bearer {ZAI_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            # The standalone API uses the "search-prime" engine.
-            "search_engine": "search-prime",
-            "search_query": prompt,
-            "count": count,
-        },
-        timeout=60,
-    )
-    if not response.ok:
-        raise RuntimeError(f"Z.ai returned {response.status_code}: {response.text}")
-    return response.json()
-
-
-def approach_requests_search(prompt: str) -> None:
-    """Standalone Web Search API, via raw HTTP."""
-    print("=" * 70)
-    print("Approach: requests-search (standalone /web_search API)")
-    print("=" * 70)
-
-    print(f"\nSearching Z.ai Web Search API for: {prompt!r}")
-    search = zai_web_search_api_requests(prompt)
-    for i, item in enumerate(search.get("search_result", []), 1):
-        print(f"[{i}] {item.get('title', '')}")
-        print(f"    {item.get('link', '')}")
-        print(f"    {item.get('content', '')[:200]}")
-
-
-# --------------------------------------------------------------------------- #
-# Approach 3: zai-sdk + Web Search in Chat
+# Approach 2: zai-sdk + Web Search in Chat
 # --------------------------------------------------------------------------- #
 def approach_sdk_chat(prompt: str) -> None:
     """Web Search in Chat, via the official Z.ai SDK."""
@@ -189,7 +150,9 @@ def approach_sdk_chat(prompt: str) -> None:
     print("Approach: sdk-chat (ZaiClient chat + web_search tool)")
     print("=" * 70)
 
-    client = _get_zai_client()
+    # The SDK client builder and its "zai-sdk not installed" hint are shared
+    # from ``tools/glm_search.py``, which needs the same client for --approach sdk.
+    client = glm_search._get_zai_client()
 
     print(f"\nAsking Z.ai ({ZAI_MODEL}) with the web_search tool via SDK...")
     response = client.chat.completions.create(
@@ -201,30 +164,11 @@ def approach_sdk_chat(prompt: str) -> None:
     print("\n--- Z.ai answer ---")
     print(response.choices[0].message.content)
 
-
-# --------------------------------------------------------------------------- #
-# Approach 4: zai-sdk + standalone Web Search API
-# --------------------------------------------------------------------------- #
-def approach_sdk_search(prompt: str) -> None:
-    """Standalone Web Search API, via the official Z.ai SDK."""
-    print("=" * 70)
-    print("Approach: sdk-search (client.web_search.web_search)")
-    print("=" * 70)
-
-    client = _get_zai_client()
-
-    print(f"\nSearching Z.ai Web Search API (SDK) for: {prompt!r}")
-    search = client.web_search.web_search(
-        search_engine="search-prime",
-        search_query=prompt,
-        count=5,
-    )
-    if not search.search_result:
-        print("No results found.")
-        return
-    for i, item in enumerate(search.search_result, 1):
-        print(f"[{i}] {item.title}")
-        print(f"    {item.link}")
+    # The typed SDK response is accepted as-is: the shared extractor reads the
+    # same keys from typed objects and plain dicts (the SDK's model_dump is
+    # unusable, see ``glm_search._result_dict``).
+    print("\n--- Sources (pages read by the web_search tool) ---")
+    glm_search.print_chat_sources(response)
 
 
 # --------------------------------------------------------------------------- #
@@ -243,9 +187,7 @@ def parse_arguments() -> argparse.Namespace:
         "--approach",
         choices=[
             "requests-chat",
-            "requests-search",
             "sdk-chat",
-            "sdk-search",
         ],
         default="requests-chat",
         help="Which implementation to exercise (default: %(default)s)",
@@ -257,9 +199,7 @@ def main() -> int:
     args = parse_arguments()
     approaches = {
         "requests-chat": approach_requests_chat,
-        "requests-search": approach_requests_search,
         "sdk-chat": approach_sdk_chat,
-        "sdk-search": approach_sdk_search,
     }
 
     approaches[args.approach](args.prompt)
@@ -268,3 +208,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

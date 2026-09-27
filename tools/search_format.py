@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Shared console formatting for web-search results.
 
-``tools/tavily_search.py``, ``tools/parallel_search.py`` and
-``tools/deepseek.py`` all print lists of sources. Keeping the layout here makes
-the three tools agree on how a single source is rendered: a numbered block with
-aligned ``date``/``url``/``text`` fields, and a blank line between blocks so
-consecutive sources do not run into one another.
+``tools/tavily_search.py``, ``tools/parallel_search.py``,
+``tools/glm_search.py`` and ``tools/deepseek.py`` all print lists of sources.
+Keeping the layout here makes the tools agree on how a single source is
+rendered: a numbered block with aligned ``date``/``url``/``text`` fields, and a
+blank line between blocks so consecutive sources do not run into one another.
 
 The DeepSeek wrapper prints the same blocks without their ``text`` field
 (``include_text=False``), because source content is sent to the model as
