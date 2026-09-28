@@ -15,27 +15,38 @@ Z.ai has native web search. Two surfaces are available:
   results (title/url/summary) without an LLM answer (search engine
   ``search-prime``).
 
-Only the **Web Search in Chat** surface is exercised here; the standalone Web
-Search API lives in ``tools/glm_search.py`` (drawn up with the same API as
-``tools/tavily_search.py`` and ``tools/parallel_search.py``). This tool still
-uses ``glm_search`` -- it borrows that module's API config, SDK client, and
-source formatting to print the pages its chat search read.
+Grounding the answer works two ways, selected with ``--web-provider``:
+
+* ``native`` (default) -- Z.ai's own Web Search in Chat surface: the
+  ``web_search`` tool is attached to the chat call, which searches and answers
+  in one shot. This is the surface described above, and it still borrows
+  ``glm_search`` for the API config, SDK client, and source formatting.
+* ``tavily`` / ``parallel`` -- an external provider (``tools/tavily_search.py``
+  / ``tools/parallel_search.py``) is searched first and its results are passed
+  to the chat as context, exactly as ``tools/deepseek.py`` does. This lets the
+  same question be compared across providers on identical evidence; the shared
+  provider plumbing lives in ``tools/web_search.py``.
 
 Two approaches are demonstrated, differing in the implementation (``requests``
-vs the official ``zai-sdk``):
+vs the official ``zai-sdk``). Each one covers both the Z.ai chat call and, when
+an external provider is selected, that provider's own implementation:
 
-1. ``requests-chat`` -- Web Search in Chat via raw HTTP.
-2. ``sdk-chat``      -- Web Search in Chat via the ``zai-sdk``.
+1. ``requests-chat`` -- Z.ai chat via raw HTTP (native tool, or grounded).
+2. ``sdk-chat``      -- Z.ai chat via the ``zai-sdk`` (native, or grounded).
 
 Environment variables (see the project ``.env``):
 
-    ZAI_API_KEY  Z.ai API key.
-    ZAI_MODEL    Model name (default: ``glm-5.3-Flash``).
+    ZAI_API_KEY       Z.ai API key.
+    ZAI_MODEL         Model name (default: ``glm-5.3-Flash``).
+    TAVILY_API_KEY    Tavily key (needed for ``--web-provider tavily``).
+    PARALLEL_API_KEY  Parallel key (needed for ``--web-provider parallel``).
 
 Usage::
 
     python tools/glm.py --approach requests-chat --prompt "Who won Euro 2024?"
     python tools/glm.py --approach sdk-chat
+    python tools/glm.py --web-provider tavily --approach sdk-chat
+    python tools/glm.py --web-provider parallel
 
     # Standalone Web Search API, without the chat step:
     python tools/glm_search.py --approach sdk
@@ -51,12 +62,16 @@ from dotenv import load_dotenv
 # The Z.ai API config and the standalone Web Search API live in their own
 # module so they can be reused -- and run on their own -- without this chat
 # wrapper, the same split ``tools/deepseek.py`` uses for Tavily/Parallel.
+# ``tools/web_search.py`` holds the external-provider abstraction shared with
+# ``tools/deepseek.py`` (Tavily/Parallel, selected with ``--web-provider``).
 # Running ``python tools/glm.py`` puts ``tools/`` on ``sys.path``, so the bare
-# import resolves; importing this module as ``tools.glm`` needs the fallback.
+# imports resolve; importing this module as ``tools.glm`` needs the fallback.
 try:  # ``python tools/glm.py``
     import glm_search
+    import web_search
 except ImportError:  # ``import tools.glm``
     from tools import glm_search
+    from tools import web_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
 load_dotenv()
@@ -67,6 +82,17 @@ ZAI_API_KEY = glm_search.ZAI_API_KEY
 ZAI_BASE_URL = glm_search.ZAI_BASE_URL
 ZAI_CHAT_URL = f"{ZAI_BASE_URL}/chat/completions"
 ZAI_MODEL = os.environ.get("ZAI_MODEL", "glm-5.3-Flash")
+
+# Grounding sources selectable through ``--web-provider``: Z.ai's own
+# ``web_search`` chat tool (``native``) or an external provider whose results
+# feed the chat, the way ``tools/deepseek.py`` does. The external-provider
+# registry and its default result caps live in ``tools/web_search.py``; Z.ai's
+# standalone Web Search API (``glm``) is left out because ``native`` already
+# covers Z.ai here.
+WEB_PROVIDERS = ("native",) + tuple(
+    provider for provider in web_search.WEB_PROVIDERS if provider != "glm"
+)
+DEFAULT_WEB_PROVIDER = "native"
 
 # A question that benefits from live search grounding.
 DEFAULT_PROMPT = (
@@ -97,12 +123,25 @@ def _extract_chat_content(data: dict) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Approach 1: requests + Web Search in Chat
+# Z.ai chat (requests + SDK)
 # --------------------------------------------------------------------------- #
-def zai_chat_with_web_search_requests(prompt: str) -> dict:
-    """Call /chat/completions with the ``web_search`` tool via requests."""
+def zai_chat_requests(messages: list, tools: list | None = None) -> dict:
+    """Call /chat/completions via raw HTTP with the given messages and tools.
+
+    The native grounding path passes the ``web_search`` tool; the
+    external-provider path sends plain messages whose context is the provider's
+    results.
+    """
     if not ZAI_API_KEY:
         raise RuntimeError("ZAI_API_KEY is not set. Add it to .env first.")
+
+    body = {
+        "model": ZAI_MODEL,
+        "messages": messages,
+        "stream": False,
+    }
+    if tools:
+        body["tools"] = tools
 
     response = requests.post(
         ZAI_CHAT_URL,
@@ -110,12 +149,7 @@ def zai_chat_with_web_search_requests(prompt: str) -> dict:
             "Authorization": f"Bearer {ZAI_API_KEY}",
             "Content-Type": "application/json",
         },
-        json={
-            "model": ZAI_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "tools": [_build_web_search_tool(prompt)],
-            "stream": False,
-        },
+        json=body,
         timeout=240,
     )
     if not response.ok:
@@ -123,14 +157,40 @@ def zai_chat_with_web_search_requests(prompt: str) -> dict:
     return response.json()
 
 
-def approach_requests_chat(prompt: str) -> None:
-    """Web Search in Chat, via raw HTTP."""
+def zai_chat_sdk(messages: list, tools: list | None = None):
+    """Call /chat/completions via the official Z.ai SDK.
+
+    The SDK client builder and its "zai-sdk not installed" hint are shared from
+    ``tools/glm_search.py``, which needs the same client for ``--approach sdk``.
+    """
+    client = glm_search._get_zai_client()
+
+    kwargs = {"tools": tools} if tools else {}
+    return client.chat.completions.create(
+        model=ZAI_MODEL,
+        messages=messages,
+        stream=False,
+        **kwargs,
+    )
+
+
+def _banner(title: str) -> None:
+    """Print the ``=``-framed approach banner shared by both approaches."""
     print("=" * 70)
-    print("Approach: requests-chat (Z.ai chat + web_search tool)")
+    print(f"Approach: {title}")
     print("=" * 70)
 
+
+# --------------------------------------------------------------------------- #
+# Native grounding: Z.ai's own web_search chat tool
+# --------------------------------------------------------------------------- #
+def approach_native_requests(prompt: str) -> None:
+    """Web Search in Chat (Z.ai's own tool), via raw HTTP."""
     print(f"\nAsking Z.ai ({ZAI_MODEL}) with web search for: {prompt!r}")
-    data = zai_chat_with_web_search_requests(prompt)
+    data = zai_chat_requests(
+        [{"role": "user", "content": prompt}],
+        tools=[_build_web_search_tool(prompt)],
+    )
     print("\n--- Z.ai answer ---")
     print(_extract_chat_content(data))
 
@@ -141,25 +201,12 @@ def approach_requests_chat(prompt: str) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
-# --------------------------------------------------------------------------- #
-# Approach 2: zai-sdk + Web Search in Chat
-# --------------------------------------------------------------------------- #
-def approach_sdk_chat(prompt: str) -> None:
-    """Web Search in Chat, via the official Z.ai SDK."""
-    print("=" * 70)
-    print("Approach: sdk-chat (ZaiClient chat + web_search tool)")
-    print("=" * 70)
-
-    # The SDK client builder and its "zai-sdk not installed" hint are shared
-    # from ``tools/glm_search.py``, which needs the same client for --approach sdk.
-    client = glm_search._get_zai_client()
-
+def approach_native_sdk(prompt: str) -> None:
+    """Web Search in Chat (Z.ai's own tool), via the official Z.ai SDK."""
     print(f"\nAsking Z.ai ({ZAI_MODEL}) with the web_search tool via SDK...")
-    response = client.chat.completions.create(
-        model=ZAI_MODEL,
-        messages=[{"role": "user", "content": prompt}],
+    response = zai_chat_sdk(
+        [{"role": "user", "content": prompt}],
         tools=[_build_web_search_tool(prompt)],
-        stream=False,
     )
     print("\n--- Z.ai answer ---")
     print(response.choices[0].message.content)
@@ -172,16 +219,91 @@ def approach_sdk_chat(prompt: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# External grounding: Tavily / Parallel results passed to the chat
+# --------------------------------------------------------------------------- #
+def _grounded_messages(
+    prompt: str, web_provider: str, approach: str
+) -> list:
+    """Search ``web_provider`` and return the messages that ground the answer.
+
+    ``approach`` is the provider-local implementation (``"requests"`` or
+    ``"sdk"``); the shared provider module does the search, its console output,
+    and the system/user messages built from the results.
+    """
+    search_payload = web_search.run_provider_search(
+        prompt, web_provider=web_provider, approach=approach
+    )
+    system, user = web_search.build_grounded_messages(
+        prompt, search_payload, web_provider
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def _grounded_requests(prompt: str, web_provider: str) -> None:
+    """Search ``web_provider`` (requests), then a grounded Z.ai answer."""
+    messages = _grounded_messages(prompt, web_provider, "requests")
+    print(f"\nAsking Z.ai ({ZAI_MODEL})...")
+    data = zai_chat_requests(messages)
+    print("\n--- Z.ai answer ---")
+    print(_extract_chat_content(data))
+
+
+def _grounded_sdk(prompt: str, web_provider: str) -> None:
+    """Search ``web_provider`` (SDK), then answer grounded via the Z.ai SDK."""
+    messages = _grounded_messages(prompt, web_provider, "sdk")
+    print(f"\nAsking Z.ai ({ZAI_MODEL}) via SDK...")
+    response = zai_chat_sdk(messages)
+    print("\n--- Z.ai answer ---")
+    print(response.choices[0].message.content)
+
+
+# --------------------------------------------------------------------------- #
+# Approaches
+# --------------------------------------------------------------------------- #
+def approach_requests_chat(
+    prompt: str, web_provider: str = DEFAULT_WEB_PROVIDER
+) -> None:
+    """Z.ai chat via raw HTTP, grounded natively or by an external provider."""
+    if web_provider == DEFAULT_WEB_PROVIDER:
+        _banner("requests-chat (Z.ai chat + native web_search tool)")
+        approach_native_requests(prompt)
+    else:
+        _grounded_requests(prompt, web_provider)
+
+
+def approach_sdk_chat(
+    prompt: str, web_provider: str = DEFAULT_WEB_PROVIDER
+) -> None:
+    """Z.ai chat via the SDK, grounded natively or by an external provider."""
+    if web_provider == DEFAULT_WEB_PROVIDER:
+        _banner("sdk-chat (ZaiClient chat + native web_search tool)")
+        approach_native_sdk(prompt)
+    else:
+        _grounded_sdk(prompt, web_provider)
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Test a web-search-grounded prompt against Z.ai (GLM)."
+        description="Test a web-search-grounded prompt against Z.ai (GLM), "
+        "with Z.ai's own web_search tool or an external provider."
     )
     parser.add_argument(
         "--prompt",
         default=DEFAULT_PROMPT,
         help="Question to answer (default: %(default)r)",
+    )
+    parser.add_argument(
+        "--web-provider",
+        choices=list(WEB_PROVIDERS),
+        default=DEFAULT_WEB_PROVIDER,
+        help="Grounding source: Z.ai's own web_search chat tool (native) or "
+        "external provider whose results feed the chat (default: %(default)s)",
     )
     parser.add_argument(
         "--approach",
@@ -190,7 +312,8 @@ def parse_arguments() -> argparse.Namespace:
             "sdk-chat",
         ],
         default="requests-chat",
-        help="Which implementation to exercise (default: %(default)s)",
+        help="Which implementation to exercise, for the Z.ai chat and (with "
+        "an external provider) the provider search (default: %(default)s)",
     )
     return parser.parse_args()
 
@@ -201,8 +324,9 @@ def main() -> int:
         "requests-chat": approach_requests_chat,
         "sdk-chat": approach_sdk_chat,
     }
+    options = {"web_provider": args.web_provider}
 
-    approaches[args.approach](args.prompt)
+    approaches[args.approach](args.prompt, **options)
     return 0
 
 
