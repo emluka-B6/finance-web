@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Test a web-search-grounded prompt against DeepSeek via Tavily or Parallel.
+"""Test a web-search-grounded prompt against DeepSeek via Tavily, Parallel or GLM.
 
 DeepSeek's API has no built-in web-search tool, so live results are pulled from
-an external web-search provider and passed to DeepSeek as context. Two providers
-are supported and selected with ``--web-provider``:
+an external web-search provider and passed to DeepSeek as context. Three
+providers are supported and selected with ``--web-provider``:
 
 * ``tavily``   -- ``tools/tavily_search.py``; returns results plus a short
   LLM-generated ``answer``.
 * ``parallel`` -- ``tools/parallel_search.py``; returns relevance-ranked
   ``excerpts`` but no answer, so only the raw results feed DeepSeek.
+* ``glm``      -- ``tools/glm_search.py``; Z.ai's standalone Web Search API
+  returns raw ``content`` but no answer, so only the raw results feed DeepSeek.
 
 Two approaches are demonstrated, differing only in how the provider is called
 (``requests`` vs its SDK, both imported from the provider module); both finish
@@ -26,6 +28,7 @@ Environment variables (see the project ``.env``):
 
     TAVILY_API_KEY    Tavily search API key (needed for ``--web-provider tavily``).
     PARALLEL_API_KEY  Parallel search API key (needed for ``--web-provider parallel``).
+    ZAI_API_KEY       Z.ai API key (needed for ``--web-provider glm``).
     DEEPSEEK_API_KEY  DeepSeek API key.
     DEEPSEEK_MODEL    Model name (default: ``deepseek-flash``).
 
@@ -33,10 +36,12 @@ Usage::
 
     python tools/deepseek.py --approach requests-chat --prompt "Who won Euro 2024?"
     python tools/deepseek.py --web-provider parallel --approach sdk-chat
+    python tools/deepseek.py --web-provider glm --approach requests-chat
 
     # Raw provider results only, without DeepSeek:
     python tools/tavily_search.py --approach sdk
     python tools/parallel_search.py --approach sdk
+    python tools/glm_search.py --approach sdk
 """
 
 import argparse
@@ -50,10 +55,12 @@ from dotenv import load_dotenv
 # ``tools/`` on ``sys.path``, so the bare imports resolve; importing this module
 # as ``tools.deepseek`` from the project root needs the fallback below.
 try:  # ``python tools/deepseek.py``
+    import glm_search
     import parallel_search
     import search_format
     import tavily_search
 except ImportError:  # ``import tools.deepseek``
+    from tools import glm_search
     from tools import parallel_search
     from tools import search_format
     from tools import tavily_search
@@ -66,10 +73,14 @@ DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions"
 DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
 
 # Web-search providers selectable through ``--web-provider``, with their default
-# result caps (Tavily defaults to 5, Parallel to 10).
-WEB_PROVIDERS = ("tavily", "parallel")
+# result caps (Tavily defaults to 5, Parallel to 10, Z.ai to 5).
+WEB_PROVIDERS = ("tavily", "parallel", "glm")
 DEFAULT_WEB_PROVIDER = "tavily"
-PROVIDER_DEFAULT_MAX_RESULTS = {"tavily": 5, "parallel": 10}
+PROVIDER_DEFAULT_MAX_RESULTS = {
+    "tavily": 5,
+    "parallel": 10,
+    "glm": glm_search.DEFAULT_MAX_RESULTS,
+}
 
 # A question DeepSeek cannot answer from its training data alone, forcing it to
 # rely on the live provider results we provide.
@@ -92,7 +103,8 @@ def _normalise_result(result: dict, web_provider: str = DEFAULT_WEB_PROVIDER) ->
     """Map a provider result onto common title/url/date/text keys.
 
     Tavily returns ``content``/``published_date``; Parallel returns
-    ``excerpts``/``publish_date`` and has no short answer.
+    ``excerpts``/``publish_date``; Z.ai returns ``content``/``link``/
+    ``publish_date``. Only Tavily has a short answer.
     """
     if web_provider == "parallel":
         return {
@@ -100,6 +112,13 @@ def _normalise_result(result: dict, web_provider: str = DEFAULT_WEB_PROVIDER) ->
             "url": result.get("url", ""),
             "date": result.get("publish_date"),
             "text": _join_excerpts(result),
+        }
+    if web_provider == "glm":
+        return {
+            "title": result.get("title", ""),
+            "url": result.get("link", ""),
+            "date": result.get("publish_date"),
+            "text": result.get("content", ""),
         }
     return {
         "title": result.get("title", ""),
@@ -112,10 +131,15 @@ def _normalise_result(result: dict, web_provider: str = DEFAULT_WEB_PROVIDER) ->
 def _normalise_results(
     search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
 ) -> list:
-    """Normalise every result in ``search_payload`` for provider-agnostic use."""
+    """Normalise every result in ``search_payload`` for provider-agnostic use.
+
+    Tavily and Parallel list their results under ``results``; Z.ai's standalone
+    Web Search API uses ``search_result`` instead.
+    """
+    key = "search_result" if web_provider == "glm" else "results"
     return [
         _normalise_result(result, web_provider)
-        for result in search_payload.get("results", [])
+        for result in search_payload.get(key, [])
     ]
 
 
@@ -139,16 +163,22 @@ def search_web(
 
     ``approach`` is the provider-local implementation (``"requests"`` or
     ``"sdk"``). Parallel is objective-first, so the prompt becomes the
-    ``objective`` and, unless ``queries`` is given, the sole keyword query.
+    ``objective`` and, unless ``queries`` is given, the sole keyword query;
+    Tavily and Z.ai (GLM) take the prompt as their plain query.
     """
     if web_provider not in WEB_PROVIDERS:
         raise ValueError(
-            f"Unknown web provider: {web_provider!r} (use 'tavily' or 'parallel')"
+            f"Unknown web provider: {web_provider!r} "
+            "(use 'tavily', 'parallel' or 'glm')"
         )
     if max_results is None:
         max_results = PROVIDER_DEFAULT_MAX_RESULTS[web_provider]
     if web_provider == "tavily":
         return tavily_search.search(
+            prompt, approach=approach, max_results=max_results
+        )
+    if web_provider == "glm":
+        return glm_search.search(
             prompt, approach=approach, max_results=max_results
         )
     return parallel_search.search(
@@ -166,10 +196,10 @@ def print_web_summary(
 ) -> None:
     """Print the provider's own short summary, if it returns one.
 
-    Only Tavily returns an LLM-generated ``answer``. Parallel has no answer
-    field; its billed ``usage`` and validation ``warnings`` are provider
-    metadata and are printed after the source list instead (see
-    ``print_web_usage``).
+    Only Tavily returns an LLM-generated ``answer``. Parallel and Z.ai have no
+    answer field: Parallel's billed ``usage`` and validation ``warnings`` are
+    provider metadata printed after the source list instead (see
+    ``print_web_usage``), while Z.ai returns only raw results.
     """
     if web_provider == "tavily":
         print(f"Tavily summary:\n {search_payload.get('answer', '')[:max_chars]}")
@@ -178,7 +208,11 @@ def print_web_summary(
 def print_web_usage(
     search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
 ) -> None:
-    """Print provider metadata/billing, if the provider reports any."""
+    """Print provider metadata/billing, if the provider reports any.
+
+    Only Parallel reports billed ``usage``/``warnings``; Tavily and Z.ai report
+    none.
+    """
     if web_provider == "parallel":
         parallel_search.print_usage(search_payload)
 
@@ -215,7 +249,8 @@ def deepseek_answer_requests(
         f"[{i + 1}] {r['title']}\n{r['url']}\n{r['text']}"
         for i, r in enumerate(results)
     )
-    # Only Tavily returns a short LLM-generated answer; Parallel returns excerpts.
+    # Only Tavily returns a short LLM-generated answer; Parallel returns
+    # excerpts and Z.ai returns raw content, neither with an answer.
     provider_summary = ""
     if web_provider == "tavily":
         provider_summary = (
@@ -319,7 +354,7 @@ def approach_sdk_chat(
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Test a web-search-grounded prompt against DeepSeek "
-        "via Tavily or Parallel."
+        "via Tavily, Parallel or GLM."
     )
     parser.add_argument(
         "--prompt",
@@ -345,7 +380,8 @@ def parse_arguments() -> argparse.Namespace:
         "--max-results",
         type=int,
         default=None,
-        help="Results to request; defaults to 5 (tavily) or 10 (parallel)",
+        help="Results to request; defaults to 5 (tavily), 10 (parallel) "
+        "or 5 (glm)",
     )
     parser.add_argument(
         "--queries",
