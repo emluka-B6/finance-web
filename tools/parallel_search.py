@@ -338,9 +338,9 @@ def run_search(
     live: bool = False,
 ) -> None:
     """Search Parallel and print the raw results (no LLM step)."""
-    print("=" * 70)
-    print(f"Approach: {approach}-search (Parallel {approach}, raw results)")
-    print("=" * 70)
+    search_format.print_banner(
+        f"Approach: {approach}-search (Parallel {approach}, raw results)"
+    )
 
     print(f"\nSearching Parallel ({approach}, mode={mode}) for:\n {objective!r}")
     queries = _normalise_queries(search_queries) or DEFAULT_SEARCH_QUERIES

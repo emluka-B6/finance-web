@@ -172,9 +172,9 @@ def search(query: str, approach: str = "requests", max_results: int = 5) -> dict
 # --------------------------------------------------------------------------- #
 def run_search(query: str, approach: str = "requests", max_results: int = 5) -> None:
     """Search Tavily and print the raw results (no LLM step)."""
-    print("=" * 70)
-    print(f"Approach: {approach}-search (Tavily {approach}, raw results)")
-    print("=" * 70)
+    search_format.print_banner(
+        f"Approach: {approach}-search (Tavily {approach}, raw results)"
+    )
 
     print(f"\nSearching Tavily ({approach}) for:\n {query!r}")
     search_payload = search(query, approach=approach, max_results=max_results)

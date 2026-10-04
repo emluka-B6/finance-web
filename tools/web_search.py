@@ -15,6 +15,10 @@ wrappers share, so there is one implementation of each step:
 * ``build_grounded_messages`` -- turn the results into the system/user messages
   that ground the answer.
 * ``run_provider_search`` -- search, print the results, and return the payload.
+* ``answer_with_tool_call`` -- let an OpenAI-compatible chat drive a single
+  provider search itself via a ``web_search`` tool call (``--tool-call``).
+
+The ``=``-framed console banner is shared too (``search_format.print_banner``).
 
 Providers are ``tavily``, ``parallel`` and ``glm`` (Z.ai's standalone search
 API); each provider module also runs on its own
@@ -24,6 +28,8 @@ API); each provider module also runs on its own
 script in it is run, and any of those names would shadow the installed provider
 SDK (see the notes in those modules).
 """
+
+import json
 
 # Provider search lives in its own module so it can be reused, and run on its
 # own, without this wrapper. This module is a library (no CLI of its own), but
@@ -262,9 +268,9 @@ def run_provider_search(
     the raw payload for the caller's LLM step. ``chat_label`` only shapes the
     banner: ``"chat"`` renders ``requests-chat (tavily requests)``.
     """
-    print("=" * 70)
-    print(f"Approach: {approach}-{chat_label} ({web_provider} {approach})")
-    print("=" * 70)
+    search_format.print_banner(
+        f"Approach: {approach}-{chat_label} ({web_provider} {approach})"
+    )
 
     print(f"\nSearching {web_provider} ({approach}) for:\n {prompt!r}")
     search_payload = search_web(
@@ -278,4 +284,127 @@ def run_provider_search(
     print_provider_results(search_payload, web_provider)
     print_provider_usage(search_payload, web_provider)
     return search_payload
+
+
+# --------------------------------------------------------------------------- #
+# LLM-driven web search (tool calls)
+# --------------------------------------------------------------------------- #
+# The single function the wrappers expose when the model -- not the caller --
+# drives the search (``--tool-call``). One stable ``web_search`` tool regardless
+# of which provider grounds it; the provider and its implementation are chosen
+# by the caller, so ``tools/deepseek.py`` and ``tools/glm.py`` can share it.
+WEB_SEARCH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "web_search",
+        "description": (
+            "Search the live web for current information. Returns the top "
+            "matching pages with their title, URL, date and content."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "The search query to run.",
+                }
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+# System prompt for tool-call mode, shared by every wrapper. The pre-search mode
+# keeps the grounded system/user pair from ``build_grounded_messages`` instead.
+TOOL_CALL_SYSTEM_PROMPT = (
+    "You are a helpful assistant with access to a web_search tool for current "
+    "information. Call it once with a query that will find what you need, then "
+    "answer using the results it returns and cite the sources you used. If the "
+    "results do not contain the answer, say so."
+)
+
+
+def tool_call_query(tool_call: dict, fallback: str) -> str:
+    """Extract the search query from a tool call's JSON ``arguments``.
+
+    Falls back to ``fallback`` if the model omitted or malformed the argument,
+    so a search still happens rather than the turn failing.
+    """
+    arguments = tool_call.get("function", {}).get("arguments") or "{}"
+    try:
+        parsed = json.loads(arguments)
+    except json.JSONDecodeError:
+        parsed = {}
+    return parsed.get("query") or fallback
+
+
+def tool_search_result(
+    search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
+) -> str:
+    """Serialise provider results as the JSON string a ``tool`` message carries."""
+    payload = {"results": normalise_results(search_payload, web_provider)}
+    # Only Tavily returns a short LLM-generated answer worth forwarding.
+    if web_provider == "tavily" and search_payload.get("answer"):
+        payload["answer"] = search_payload["answer"]
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def answer_with_tool_call(
+    prompt: str,
+    chat,
+    web_provider: str = DEFAULT_WEB_PROVIDER,
+    approach: str = "requests",
+    max_results: int | None = None,
+    chat_label: str = "tool-call",
+) -> str:
+    """Run the one-search tool-call exchange and return the model's answer.
+
+    ``chat`` is a callable ``chat(messages, tools=None, tool_choice=None)`` that
+    posts to an OpenAI-compatible chat endpoint and returns the assistant
+    ``message`` dict; ``tools/deepseek.py`` and ``tools/glm.py`` pass their own
+    (their auth, URL and model stay in the wrapper). The prompt goes straight to
+    the model, and only the first requested call is executed, so at most one
+    search runs -- the same one-search budget the pre-search mode spends.
+
+    ``tool_choice`` stays ``"auto"`` because DeepSeek's thinking mode (the
+    default ``deepseek-flash``) rejects a forced ``tool_choice`` with HTTP 400,
+    so the single-search guarantee is enforced here rather than by the API.
+    """
+    messages = [
+        {"role": "system", "content": TOOL_CALL_SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
+
+    message = chat(messages, tools=[WEB_SEARCH_TOOL], tool_choice="auto")
+    tool_calls = message.get("tool_calls") or []
+    if not tool_calls:
+        # The model answered without searching; there is nothing to run.
+        return message.get("content") or ""
+
+    # Exactly one search, for a fair comparison with the pre-search mode: keep
+    # only the first call so a model that emits several parallel calls still
+    # triggers a single search.
+    tool_call = tool_calls[0]
+    message["tool_calls"] = [tool_call]
+    messages.append(message)
+
+    # ``run_provider_search`` prints the per-call banner, sources and usage.
+    search_payload = run_provider_search(
+        tool_call_query(tool_call, prompt),
+        web_provider=web_provider,
+        approach=approach,
+        max_results=max_results,
+        chat_label=chat_label,
+    )
+    messages.append(
+        {
+            "role": "tool",
+            "tool_call_id": tool_call.get("id", ""),
+            "content": tool_search_result(search_payload, web_provider),
+        }
+    )
+
+    # Final answer, without tools, from the single search's evidence.
+    answer = chat(messages)
+    return answer.get("content") or ""
 

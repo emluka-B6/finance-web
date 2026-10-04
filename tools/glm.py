@@ -68,9 +68,11 @@ from dotenv import load_dotenv
 # imports resolve; importing this module as ``tools.glm`` needs the fallback.
 try:  # ``python tools/glm.py``
     import glm_search
+    import search_format
     import web_search
 except ImportError:  # ``import tools.glm``
     from tools import glm_search
+    from tools import search_format
     from tools import web_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -176,9 +178,7 @@ def zai_chat_sdk(messages: list, tools: list | None = None):
 
 def _banner(title: str) -> None:
     """Print the ``=``-framed approach banner shared by both approaches."""
-    print("=" * 70)
-    print(f"Approach: {title}")
-    print("=" * 70)
+    search_format.print_banner(f"Approach: {title}")
 
 
 # --------------------------------------------------------------------------- #

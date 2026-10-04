@@ -87,8 +87,10 @@ from dotenv import load_dotenv
 # Running ``python tools/gpt.py`` puts ``tools/`` on ``sys.path``, so the bare
 # import resolves; importing this module as ``tools.gpt`` needs the fallback.
 try:  # ``python tools/gpt.py``
+    import search_format
     import web_search
 except ImportError:  # ``import tools.gpt``
+    from tools import search_format
     from tools import web_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -129,9 +131,7 @@ def _build_web_search_tool() -> dict[str, str]:
 
 def _banner(title: str) -> None:
     """Print the ``=``-framed approach banner shared by both approaches."""
-    print("=" * 70)
-    print(f"Approach: {title}")
-    print("=" * 70)
+    search_format.print_banner(f"Approach: {title}")
 
 
 def _extract_chat_content(data: dict) -> str:

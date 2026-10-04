@@ -256,9 +256,9 @@ def run_search(
     query: str, approach: str = "requests", max_results: int = DEFAULT_MAX_RESULTS
 ) -> None:
     """Search Z.ai and print the raw results (no LLM step)."""
-    print("=" * 70)
-    print(f"Approach: {approach}-search (Z.ai {approach}, raw results)")
-    print("=" * 70)
+    search_format.print_banner(
+        f"Approach: {approach}-search (Z.ai {approach}, raw results)"
+    )
 
     print(f"\nSearching Z.ai Web Search API ({approach}) for:\n {query!r}")
     search_payload = search(query, approach=approach, max_results=max_results)

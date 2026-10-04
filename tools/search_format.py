@@ -6,7 +6,8 @@
 ``tools/glm.py`` wrappers all print lists of sources. Keeping the layout here
 makes the tools agree on how a single source is rendered: a numbered block with
 aligned ``date``/``url``/``text`` fields, and a blank line between blocks so
-consecutive sources do not run into one another.
+consecutive sources do not run into one another. The ``=``-framed approach
+banner every tool heads its output with is shared here too (``print_banner``).
 
 The DeepSeek wrapper prints the same blocks without their ``text`` field
 (``include_text=False``), because source content is sent to the model as
@@ -22,6 +23,24 @@ shadow the installed provider SDK (see the notes in those two modules).
 """
 
 DEFAULT_MAX_CHARS = 600
+
+# Width of the ``=``-framed banner every tool prints to head its console output.
+BANNER_WIDTH = 70
+
+
+def print_banner(label: str, width: int = BANNER_WIDTH) -> None:
+    """Print a ``=``-framed banner, the header every tool's output starts with.
+
+    ``label`` is printed verbatim between the rules; callers pass the full
+    ``"Approach: ..."`` line. Shared so ``tools/tavily_search.py``,
+    ``tools/parallel_search.py``, ``tools/glm_search.py``, ``tools/web_search.py``
+    and the ``tools/deepseek.py``/``tools/glm.py``/``tools/gpt.py`` wrappers all
+    render the same frame instead of repeating ``print("=" * 70)``.
+    """
+    rule = "=" * width
+    print(rule)
+    print(label)
+    print(rule)
 
 
 def _one_line(value) -> str:
