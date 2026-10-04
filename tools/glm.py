@@ -27,6 +27,14 @@ Grounding the answer works two ways, selected with ``--web-provider``:
   same question be compared across providers on identical evidence; the shared
   provider plumbing lives in ``tools/web_search.py``.
 
+A third mode, ``--tool-call``, lets Z.ai drive the search itself the way
+``tools/deepseek.py`` does: the prompt goes straight to the model with a
+``web_search`` function declaration backed by the external provider, Z.ai
+chooses the query, and (for a fair comparison with the search-first mode)
+exactly one search runs. It therefore needs an external ``--web-provider``;
+``native`` already searches with Z.ai's own tool, so the two are mutually
+exclusive.
+
 Two approaches are demonstrated, differing in the implementation (``requests``
 vs the official ``zai-sdk``). Each one covers both the Z.ai chat call and, when
 an external provider is selected, that provider's own implementation:
@@ -47,6 +55,10 @@ Usage::
     python tools/glm.py --approach sdk-chat
     python tools/glm.py --web-provider tavily --approach sdk-chat
     python tools/glm.py --web-provider parallel
+
+    # Let Z.ai call the web search itself via a tool call (external provider):
+    python tools/glm.py --tool-call --web-provider parallel
+    python tools/glm.py --tool-call --web-provider tavily --approach sdk-chat
 
     # Standalone Web Search API, without the chat step:
     python tools/glm_search.py --approach sdk
@@ -127,12 +139,17 @@ def _extract_chat_content(data: dict) -> str:
 # --------------------------------------------------------------------------- #
 # Z.ai chat (requests + SDK)
 # --------------------------------------------------------------------------- #
-def zai_chat_requests(messages: list, tools: list | None = None) -> dict:
+def zai_chat_requests(
+    messages: list,
+    tools: list | None = None,
+    tool_choice: str | None = None,
+) -> dict:
     """Call /chat/completions via raw HTTP with the given messages and tools.
 
-    The native grounding path passes the ``web_search`` tool; the
+    The native grounding path passes Z.ai's ``web_search`` tool; the
     external-provider path sends plain messages whose context is the provider's
-    results.
+    results; the ``--tool-call`` path passes the shared ``web_search`` function
+    tool together with ``tool_choice``.
     """
     if not ZAI_API_KEY:
         raise RuntimeError("ZAI_API_KEY is not set. Add it to .env first.")
@@ -144,6 +161,7 @@ def zai_chat_requests(messages: list, tools: list | None = None) -> dict:
     }
     if tools:
         body["tools"] = tools
+        body["tool_choice"] = tool_choice or "auto"
 
     response = requests.post(
         ZAI_CHAT_URL,
@@ -159,7 +177,11 @@ def zai_chat_requests(messages: list, tools: list | None = None) -> dict:
     return response.json()
 
 
-def zai_chat_sdk(messages: list, tools: list | None = None):
+def zai_chat_sdk(
+    messages: list,
+    tools: list | None = None,
+    tool_choice: str | None = None,
+):
     """Call /chat/completions via the official Z.ai SDK.
 
     The SDK client builder and its "zai-sdk not installed" hint are shared from
@@ -167,13 +189,65 @@ def zai_chat_sdk(messages: list, tools: list | None = None):
     """
     client = glm_search._get_zai_client()
 
-    kwargs = {"tools": tools} if tools else {}
+    kwargs = {}
+    if tools:
+        kwargs["tools"] = tools
+        kwargs["tool_choice"] = tool_choice or "auto"
     return client.chat.completions.create(
         model=ZAI_MODEL,
         messages=messages,
         stream=False,
         **kwargs,
     )
+
+
+def _adjust_tool_call(message) -> dict:
+    """Normalise an SDK chat message to the dict the shared tool-call driver reads.
+
+    ``web_search.answer_with_tool_call`` expects a plain ``message`` mapping, so
+    the typed Z.ai SDK message is flattened here (``glm_search._field`` reads
+    plain dicts and typed objects alike). ``tool_calls`` is omitted when empty so
+    the message can be sent straight back to the SDK on the next turn.
+    """
+    tool_calls = []
+    for call in glm_search._field(message, "tool_calls") or []:
+        function = glm_search._field(call, "function") or {}
+        tool_calls.append(
+            {
+                "id": glm_search._field(call, "id"),
+                "type": glm_search._field(call, "type") or "function",
+                "function": {
+                    "name": glm_search._field(function, "name"),
+                    "arguments": glm_search._field(function, "arguments"),
+                },
+            }
+        )
+    adjusted_msg = {
+        "role": glm_search._field(message, "role") or "assistant",
+        "content": glm_search._field(message, "content"),
+    }
+    if tool_calls:
+        adjusted_msg["tool_calls"] = tool_calls
+    return adjusted_msg
+
+
+def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
+    """One Z.ai chat turn via HTTP; returns the assistant ``message`` dict.
+
+    The ``chat`` callable passed to ``web_search.answer_with_tool_call`` in
+    ``--tool-call`` mode (``--approach requests-chat``).
+    """
+    data = zai_chat_requests(messages, tools=tools, tool_choice=tool_choice)
+    return data["choices"][0]["message"]
+
+
+def _chat_sdk(messages, tools=None, tool_choice=None) -> dict:
+    """One Z.ai chat turn via the SDK; returns the assistant ``message`` dict.
+
+    The SDK counterpart of ``_chat_requests`` (``--approach sdk-chat``).
+    """
+    response = zai_chat_sdk(messages, tools=tools, tool_choice=tool_choice)
+    return _adjust_tool_call(response.choices[0].message)
 
 
 def _banner(title: str) -> None:
@@ -261,13 +335,52 @@ def _grounded_sdk(prompt: str, web_provider: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Model-driven search: the model calls the external provider via a tool call
+# --------------------------------------------------------------------------- #
+def _require_external_provider(web_provider: str) -> None:
+    """Reject ``--tool-call`` with a provider that cannot back the function."""
+    if web_provider == DEFAULT_WEB_PROVIDER:
+        raise SystemExit(
+            "--tool-call needs an external --web-provider (tavily, parallel); "
+            f"{DEFAULT_WEB_PROVIDER!r} already searches with Z.ai's own tool."
+        )
+
+
+def _run_tool_call_approach(
+    prompt: str, web_provider: str, search_approach: str
+) -> None:
+    """Let Z.ai drive a single provider search itself, then answer.
+
+    The prompt goes straight to the model through the shared one-search driver
+    (``web_search.answer_with_tool_call``), backed by the external provider. The
+    ``chat`` callable is Z.ai's own HTTP/SDK chat, matching ``--approach``.
+    """
+    search_format.print_banner(
+        f"Approach: {search_approach}-tool-call "
+        f"({web_provider} {search_approach}, LLM-driven)"
+    )
+    print(f"\nAsking Z.ai ({ZAI_MODEL}) with a web_search tool...")
+    chat = _chat_requests if search_approach == "requests" else _chat_sdk
+    answer = web_search.answer_with_tool_call(
+        prompt, chat, web_provider=web_provider, approach=search_approach
+    )
+    print("\n--- Z.ai answer ---")
+    print(answer)
+
+
+# --------------------------------------------------------------------------- #
 # Approaches
 # --------------------------------------------------------------------------- #
 def approach_requests_chat(
-    prompt: str, web_provider: str = DEFAULT_WEB_PROVIDER
+    prompt: str,
+    web_provider: str = DEFAULT_WEB_PROVIDER,
+    tool_call: bool = False,
 ) -> None:
-    """Z.ai chat via raw HTTP, grounded natively or by an external provider."""
-    if web_provider == DEFAULT_WEB_PROVIDER:
+    """Z.ai chat via raw HTTP: native, grounded, or model-driven tool call."""
+    if tool_call:
+        _require_external_provider(web_provider)
+        _run_tool_call_approach(prompt, web_provider, "requests")
+    elif web_provider == DEFAULT_WEB_PROVIDER:
         _banner("requests-chat (Z.ai chat + native web_search tool)")
         approach_native_requests(prompt)
     else:
@@ -275,10 +388,15 @@ def approach_requests_chat(
 
 
 def approach_sdk_chat(
-    prompt: str, web_provider: str = DEFAULT_WEB_PROVIDER
+    prompt: str,
+    web_provider: str = DEFAULT_WEB_PROVIDER,
+    tool_call: bool = False,
 ) -> None:
-    """Z.ai chat via the SDK, grounded natively or by an external provider."""
-    if web_provider == DEFAULT_WEB_PROVIDER:
+    """Z.ai chat via the SDK: native, grounded, or model-driven tool call."""
+    if tool_call:
+        _require_external_provider(web_provider)
+        _run_tool_call_approach(prompt, web_provider, "sdk")
+    elif web_provider == DEFAULT_WEB_PROVIDER:
         _banner("sdk-chat (ZaiClient chat + native web_search tool)")
         approach_native_sdk(prompt)
     else:
@@ -315,6 +433,13 @@ def parse_arguments() -> argparse.Namespace:
         help="Which implementation to exercise, for the Z.ai chat and (with "
         "an external provider) the provider search (default: %(default)s)",
     )
+    parser.add_argument(
+        "--tool-call",
+        action="store_true",
+        help="Let Z.ai call the web search itself via a web_search function "
+        "backed by the external --web-provider: the prompt goes straight to "
+        "the model, which decides what to search (needs a non-native provider)",
+    )
     return parser.parse_args()
 
 
@@ -324,7 +449,7 @@ def main() -> int:
         "requests-chat": approach_requests_chat,
         "sdk-chat": approach_sdk_chat,
     }
-    options = {"web_provider": args.web_provider}
+    options = {"web_provider": args.web_provider, "tool_call": args.tool_call}
 
     approaches[args.approach](args.prompt, **options)
     return 0

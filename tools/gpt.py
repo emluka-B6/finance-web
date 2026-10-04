@@ -37,6 +37,15 @@ three ways, selected with ``--web-provider``:
   on identical evidence; the shared provider plumbing lives in
   ``tools/web_search.py``.
 
+A further mode, ``--tool-call``, lets the model drive the search itself the way
+``tools/deepseek.py`` does. Because the Responses API's function calling differs
+from the shared driver's shape, this mode uses the Chat Completions endpoint
+(``POST /v1/chat/completions``) with the external provider exposed as a
+``web_search`` *function* tool: the prompt goes straight to the model, the model
+chooses the query, and -- for a fair comparison with the search-first mode --
+exactly one search runs. It needs an external ``--web-provider``; ``native``
+uses OpenAI's own tool and ``none`` performs no search.
+
 Chat Completions can also search, but only through dedicated search models
 (e.g. ``gpt-5-search-api``, ``gpt-4o-search-preview``) rather than the plain
 ``tools`` array; the Responses API is the recommended path and is what this
@@ -66,6 +75,10 @@ Usage::
     python tools/gpt.py --web-provider none --approach sdk-chat
     python tools/gpt.py --web-provider tavily --approach sdk-chat
     python tools/gpt.py --web-provider parallel
+
+    # Let the model call the external web search itself via a tool call:
+    python tools/gpt.py --tool-call --web-provider tavily
+    python tools/gpt.py --tool-call --web-provider glm --approach sdk-chat
 
     # Standalone provider results, without the OpenAI step:
     python tools/tavily_search.py --approach sdk
@@ -342,6 +355,59 @@ def openai_chat_plain_sdk(prompt: str) -> str | None:
 
 
 # --------------------------------------------------------------------------- #
+# Chat Completions (function-tool calling for --tool-call)
+# --------------------------------------------------------------------------- #
+def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
+    """One Chat Completions turn via HTTP; returns the assistant ``message``.
+
+    The ``chat`` callable passed to ``web_search.answer_with_tool_call`` in
+    ``--tool-call`` mode. Chat Completions uses the standard
+    ``tools``/``tool_calls``/``role: tool`` shape the shared driver expects, so
+    it works here exactly as it does for ``tools/deepseek.py`` and
+    ``tools/glm.py``.
+    """
+    if not OPENAI_API_KEY:
+        raise RuntimeError("OPENAI_API_KEY is not set. Add it to .env first.")
+
+    body = {"model": OPENAI_MODEL, "messages": messages}
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice or "auto"
+
+    response = requests.post(
+        OPENAI_CHAT_URL,
+        headers={
+            "Authorization": f"Bearer {OPENAI_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json=body,
+        timeout=REQUEST_TIMEOUT,
+    )
+    if not response.ok:
+        raise RuntimeError(f"OpenAI returned {response.status_code}: {response.text}")
+    return response.json()["choices"][0]["message"]
+
+
+def _chat_sdk(messages, tools=None, tool_choice=None) -> dict:
+    """One Chat Completions turn via the SDK; returns the assistant ``message``.
+
+    The SDK counterpart of ``_chat_requests`` (``--approach sdk-chat``). The
+    OpenAI SDK message dumps cleanly, unlike Z.ai's (see ``tools/glm.py``).
+    """
+    client = _get_openai_client()
+
+    kwargs = {}
+    if tools:
+        kwargs = {"tools": tools, "tool_choice": tool_choice or "auto"}
+    response = client.chat.completions.create(
+        model=OPENAI_MODEL,
+        messages=messages,
+        **kwargs,
+    )
+    return response.choices[0].message.model_dump()
+
+
+# --------------------------------------------------------------------------- #
 # Native grounding: OpenAI's own web_search tool
 # --------------------------------------------------------------------------- #
 def approach_native_requests(prompt: str) -> None:
@@ -425,13 +491,53 @@ def _grounded_sdk(prompt: str, web_provider: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Model-driven search: the model calls the external provider via a tool call
+# --------------------------------------------------------------------------- #
+def _require_external_provider(web_provider: str) -> None:
+    """Reject ``--tool-call`` with a provider that cannot back the function."""
+    if web_provider in ("native", "none"):
+        raise SystemExit(
+            "--tool-call needs an external --web-provider (tavily, parallel, "
+            "glm); 'native' uses OpenAI's own tool and 'none' does not search."
+        )
+
+
+def _run_tool_call_approach(
+    prompt: str, web_provider: str, search_approach: str
+) -> None:
+    """Let OpenAI drive a single provider search itself, then answer.
+
+    The prompt goes straight to the model through the shared one-search driver
+    (``web_search.answer_with_tool_call``), backed by the external provider. The
+    ``chat`` callable is OpenAI Chat Completions (HTTP or SDK), matching
+    ``--approach``.
+    """
+    search_format.print_banner(
+        f"Approach: {search_approach}-tool-call "
+        f"({web_provider} {search_approach}, LLM-driven)"
+    )
+    print(f"\nAsking OpenAI ({OPENAI_MODEL}) with a web_search tool...")
+    chat = _chat_requests if search_approach == "requests" else _chat_sdk
+    answer = web_search.answer_with_tool_call(
+        prompt, chat, web_provider=web_provider, approach=search_approach
+    )
+    print("\n--- OpenAI answer ---")
+    print(answer)
+
+
+# --------------------------------------------------------------------------- #
 # Approaches
 # --------------------------------------------------------------------------- #
 def approach_requests_chat(
-    prompt: str, web_provider: str = DEFAULT_WEB_PROVIDER
+    prompt: str,
+    web_provider: str = DEFAULT_WEB_PROVIDER,
+    tool_call: bool = False,
 ) -> None:
-    """OpenAI Responses API via raw HTTP: native, ungrounded, or grounded."""
-    if web_provider == "native":
+    """OpenAI via raw HTTP: native, ungrounded, grounded, or model-driven."""
+    if tool_call:
+        _require_external_provider(web_provider)
+        _run_tool_call_approach(prompt, web_provider, "requests")
+    elif web_provider == "native":
         _banner("requests-chat (Responses API + native web_search tool)")
         approach_native_requests(prompt)
     elif web_provider == "none":
@@ -442,10 +548,15 @@ def approach_requests_chat(
 
 
 def approach_sdk_chat(
-    prompt: str, web_provider: str = DEFAULT_WEB_PROVIDER
+    prompt: str,
+    web_provider: str = DEFAULT_WEB_PROVIDER,
+    tool_call: bool = False,
 ) -> None:
-    """OpenAI Responses API via the SDK: native, ungrounded, or grounded."""
-    if web_provider == "native":
+    """OpenAI via the SDK: native, ungrounded, grounded, or model-driven."""
+    if tool_call:
+        _require_external_provider(web_provider)
+        _run_tool_call_approach(prompt, web_provider, "sdk")
+    elif web_provider == "native":
         _banner("sdk-chat (OpenAI SDK responses.create + native web_search)")
         approach_native_sdk(prompt)
     elif web_provider == "none":
@@ -485,6 +596,13 @@ def parse_arguments() -> argparse.Namespace:
         help="Which implementation to exercise, for the OpenAI call and (with "
         "an external provider) the provider search (default: %(default)s)",
     )
+    parser.add_argument(
+        "--tool-call",
+        action="store_true",
+        help="Let OpenAI call the web search itself via a web_search function "
+        "tool over Chat Completions, backed by the external --web-provider: the "
+        "prompt goes straight to the model (needs a non-native provider)",
+    )
     return parser.parse_args()
 
 
@@ -494,7 +612,7 @@ def main() -> int:
         "requests-chat": approach_requests_chat,
         "sdk-chat": approach_sdk_chat,
     }
-    options = {"web_provider": args.web_provider}
+    options = {"web_provider": args.web_provider, "tool_call": args.tool_call}
 
     approaches[args.approach](args.prompt, **options)
     return 0
