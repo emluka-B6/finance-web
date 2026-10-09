@@ -64,7 +64,6 @@ Usage::
 import argparse
 import os
 
-import requests
 from dotenv import load_dotenv
 
 # The provider registry, normalisation, console output and the shared tool-call
@@ -74,10 +73,12 @@ from dotenv import load_dotenv
 # puts ``tools/`` on ``sys.path``, so the bare imports resolve; importing this
 # module as ``tools.deepseek`` from the project root needs the fallback below.
 try:  # ``python tools/deepseek.py``
-    import search_format
+    import common
+    import llm_chat
     import web_search
 except ImportError:  # ``import tools.deepseek``
-    from tools import search_format
+    from tools import common
+    from tools import llm_chat
     from tools import web_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -85,7 +86,7 @@ load_dotenv()
 
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions"
-DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
+DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-v4-pro")
 
 # Web-search providers selectable through ``--web-provider``; the registry and
 # the per-provider default result caps live in ``tools/web_search.py``, shared
@@ -95,10 +96,7 @@ DEFAULT_WEB_PROVIDER = web_search.DEFAULT_WEB_PROVIDER
 
 # A question DeepSeek cannot answer from its training data alone, forcing it to
 # rely on the live provider results we provide.
-DEFAULT_PROMPT = (
-    "What is the current Fed interest rate, and when was it last changed? "
-    "Provide only the date of the last change and the rate value."
-)
+DEFAULT_PROMPT = common.DEFAULT_PROMPT
 
 
 # --------------------------------------------------------------------------- #
@@ -110,37 +108,24 @@ def deepseek_answer_requests(
     web_provider: str = DEFAULT_WEB_PROVIDER,
 ) -> str:
     """Ask DeepSeek to answer ``prompt`` grounded in ``search_payload``."""
-    if not DEEPSEEK_API_KEY:
-        raise RuntimeError("DEEPSEEK_API_KEY is not set. Add it to .env first.")
-
     # The grounding instructions and context block are built by the shared
     # provider module, so Z.ai receives the exact same prompt (see
     # ``tools/glm.py``).
     system, user = web_search.build_grounded_messages(
         prompt, search_payload, web_provider
     )
-
-    response = requests.post(
+    data = llm_chat.chat_completions(
         DEEPSEEK_CHAT_URL,
-        headers={
-            "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": DEEPSEEK_MODEL,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            "stream": False,
-        },
-        timeout=240,
+        DEEPSEEK_API_KEY,
+        DEEPSEEK_MODEL,
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        name="DeepSeek",
+        api_key_name="DEEPSEEK_API_KEY",
     )
-    if not response.ok:
-        raise RuntimeError(
-            f"DeepSeek returned {response.status_code}: {response.text}"
-        )
-    return response.json()["choices"][0]["message"]["content"]
+    return llm_chat.chat_content(data)
 
 
 # --------------------------------------------------------------------------- #
@@ -153,28 +138,16 @@ def _post_chat(messages: list, tools=None, tool_choice=None) -> dict:
     ``--tool-call`` mode. Omitting ``tools`` produces a plain chat turn, which is
     how the final answer is requested after the single search is returned.
     """
-    if not DEEPSEEK_API_KEY:
-        raise RuntimeError("DEEPSEEK_API_KEY is not set. Add it to .env first.")
-
-    body = {"model": DEEPSEEK_MODEL, "messages": messages, "stream": False}
-    if tools:
-        body["tools"] = tools
-        body["tool_choice"] = tool_choice or "auto"
-
-    response = requests.post(
+    return llm_chat.chat_turn(
         DEEPSEEK_CHAT_URL,
-        headers={
-            "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json=body,
-        timeout=240,
+        DEEPSEEK_API_KEY,
+        DEEPSEEK_MODEL,
+        messages,
+        tools=tools,
+        tool_choice=tool_choice,
+        name="DeepSeek",
+        api_key_name="DEEPSEEK_API_KEY",
     )
-    if not response.ok:
-        raise RuntimeError(
-            f"DeepSeek returned {response.status_code}: {response.text}"
-        )
-    return response.json()["choices"][0]["message"]
 
 
 
@@ -214,24 +187,19 @@ def _run_tool_call_approach(
 ) -> None:
     """Let DeepSeek drive a single provider search itself, then answer.
 
-    The prompt goes straight to the model through the shared one-search driver
-    (``web_search.answer_with_tool_call``), which reuses ``_post_chat`` and
-    prints the per-search banner, sources and usage.
+    The prompt goes straight to the model through the shared driver
+    (``web_search.run_tool_call``), which reuses ``_post_chat`` and prints the
+    per-search banner, sources and usage.
     """
-    search_format.print_banner(
-        f"Approach: {search_approach}-tool-call "
-        f"({web_provider} {search_approach}, LLM-driven)"
-    )
-    print(f"\nAsking DeepSeek ({DEEPSEEK_MODEL}) with a web_search tool...")
-    answer = web_search.answer_with_tool_call(
+    web_search.run_tool_call(
         prompt,
         _post_chat,
+        "DeepSeek",
+        DEEPSEEK_MODEL,
         web_provider=web_provider,
         approach=search_approach,
         max_results=max_results,
     )
-    print("\n--- DeepSeek answer ---")
-    print(answer)
 
 
 def approach_requests_chat(

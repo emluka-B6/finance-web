@@ -39,8 +39,10 @@ from dotenv import load_dotenv
 # import resolves; importing this module as ``tools.tavily_search`` needs the
 # fallback below.
 try:  # ``python tools/tavily_search.py``
+    import common
     import search_format
 except ImportError:  # ``import tools.tavily_search``
+    from tools import common
     from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -50,10 +52,7 @@ TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "")
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 
 # A question that only live web results can answer.
-DEFAULT_PROMPT = (
-    "What is the current Fed interest rate, and when was it last changed? "
-    "Provide only the date of the last change and the rate value."
-)
+DEFAULT_PROMPT = common.DEFAULT_PROMPT
 
 
 # --------------------------------------------------------------------------- #
@@ -61,17 +60,10 @@ DEFAULT_PROMPT = (
 # --------------------------------------------------------------------------- #
 def _get_tavily_client():
     """Build a ``TavilyClient``, with a helpful hint if the SDK isn't installed."""
-    try:
-        from tavily import TavilyClient
-    except ImportError as exc:
-        raise SystemExit(
-            "The 'tavily-python' package is not installed. "
-            "Install it with: pip install tavily-python"
-        ) from exc
-
-    if not TAVILY_API_KEY:
-        raise RuntimeError("TAVILY_API_KEY is not set. Add it to .env first.")
-    return TavilyClient(api_key=TAVILY_API_KEY)
+    return common.build_sdk_client(
+        "tavily", "TavilyClient", "tavily-python",
+        TAVILY_API_KEY, "TAVILY_API_KEY",
+    )
 
 
 def print_tavily_summary(search_payload: dict, max_chars: int = 600) -> None:

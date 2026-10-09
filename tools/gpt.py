@@ -100,9 +100,13 @@ from dotenv import load_dotenv
 # Running ``python tools/gpt.py`` puts ``tools/`` on ``sys.path``, so the bare
 # import resolves; importing this module as ``tools.gpt`` needs the fallback.
 try:  # ``python tools/gpt.py``
+    import common
+    import llm_chat
     import search_format
     import web_search
 except ImportError:  # ``import tools.gpt``
+    from tools import common
+    from tools import llm_chat
     from tools import search_format
     from tools import web_search
 
@@ -128,10 +132,7 @@ DEFAULT_WEB_PROVIDER = "native"
 REQUEST_TIMEOUT = 240
 
 # A question that benefits from live search grounding.
-DEFAULT_PROMPT = (
-    "What is the current Fed interest rate, and when was it last changed? "
-    "Provide only the date of the last change and the rate value."
-)
+DEFAULT_PROMPT = common.DEFAULT_PROMPT
 
 
 # --------------------------------------------------------------------------- #
@@ -140,16 +141,6 @@ DEFAULT_PROMPT = (
 def _build_web_search_tool() -> dict[str, str]:
     """Build the ``web_search`` tool entry for a Responses API request."""
     return {"type": "web_search"}
-
-
-def _banner(title: str) -> None:
-    """Print the ``=``-framed approach banner shared by both approaches."""
-    search_format.print_banner(f"Approach: {title}")
-
-
-def _extract_chat_content(data: dict) -> str:
-    """Pull the assistant text out of an OpenAI-compatible chat response."""
-    return data["choices"][0]["message"]["content"]
 
 
 def _extract_response_text(data: dict) -> str:
@@ -274,24 +265,16 @@ def openai_response_requests(
 
 def openai_chat_plain_requests(prompt: str) -> str:
     """Call plain Chat Completions (no tools) via requests."""
-    if not OPENAI_API_KEY:
-        raise RuntimeError("OPENAI_API_KEY is not set. Add it to .env first.")
-
-    response = requests.post(
+    data = llm_chat.chat_completions(
         OPENAI_CHAT_URL,
-        headers={
-            "Authorization": f"Bearer {OPENAI_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": OPENAI_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-        },
+        OPENAI_API_KEY,
+        OPENAI_MODEL,
+        [{"role": "user", "content": prompt}],
         timeout=REQUEST_TIMEOUT,
+        name="OpenAI",
+        api_key_name="OPENAI_API_KEY",
     )
-    if not response.ok:
-        raise RuntimeError(f"OpenAI returned {response.status_code}: {response.text}")
-    return _extract_chat_content(response.json())
+    return llm_chat.chat_content(data)
 
 
 # --------------------------------------------------------------------------- #
@@ -299,17 +282,10 @@ def openai_chat_plain_requests(prompt: str) -> str:
 # --------------------------------------------------------------------------- #
 def _get_openai_client():
     """Build an ``OpenAI`` client, with a hint if the SDK isn't installed."""
-    try:
-        from openai import OpenAI
-    except ImportError as exc:
-        raise SystemExit(
-            "The 'openai' package is not installed. "
-            "Install it with: pip install openai"
-        ) from exc
-
-    if not OPENAI_API_KEY:
-        raise RuntimeError("OPENAI_API_KEY is not set. Add it to .env first.")
-    return OpenAI(api_key=OPENAI_API_KEY)
+    return common.build_sdk_client(
+        "openai", "OpenAI", "openai",
+        OPENAI_API_KEY, "OPENAI_API_KEY",
+    )
 
 
 def openai_response_sdk(prompt_or_messages, tools: list | None = None) -> dict:
@@ -366,26 +342,17 @@ def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
     it works here exactly as it does for ``tools/deepseek.py`` and
     ``tools/glm.py``.
     """
-    if not OPENAI_API_KEY:
-        raise RuntimeError("OPENAI_API_KEY is not set. Add it to .env first.")
-
-    body = {"model": OPENAI_MODEL, "messages": messages}
-    if tools:
-        body["tools"] = tools
-        body["tool_choice"] = tool_choice or "auto"
-
-    response = requests.post(
+    return llm_chat.chat_turn(
         OPENAI_CHAT_URL,
-        headers={
-            "Authorization": f"Bearer {OPENAI_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json=body,
+        OPENAI_API_KEY,
+        OPENAI_MODEL,
+        messages,
+        tools=tools,
+        tool_choice=tool_choice,
         timeout=REQUEST_TIMEOUT,
+        name="OpenAI",
+        api_key_name="OPENAI_API_KEY",
     )
-    if not response.ok:
-        raise RuntimeError(f"OpenAI returned {response.status_code}: {response.text}")
-    return response.json()["choices"][0]["message"]
 
 
 def _chat_sdk(messages, tools=None, tool_choice=None) -> dict:
@@ -453,28 +420,9 @@ def approach_none_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 # External grounding: Tavily / Parallel / GLM results passed to the model
 # --------------------------------------------------------------------------- #
-def _grounded_messages(prompt: str, web_provider: str, approach: str) -> list:
-    """Search ``web_provider`` and return the messages that ground the answer.
-
-    ``approach`` is the provider-local implementation (``"requests"`` or
-    ``"sdk"``); the shared provider module does the search, its console output,
-    and the system/user messages built from the results.
-    """
-    search_payload = web_search.run_provider_search(
-        prompt, web_provider=web_provider, approach=approach
-    )
-    system, user = web_search.build_grounded_messages(
-        prompt, search_payload, web_provider
-    )
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
-
-
 def _grounded_requests(prompt: str, web_provider: str) -> None:
     """Search ``web_provider`` (requests), then a grounded OpenAI answer."""
-    messages = _grounded_messages(prompt, web_provider, "requests")
+    messages = web_search.grounded_messages(prompt, web_provider, "requests")
     print(f"\nAsking OpenAI ({OPENAI_MODEL})...")
     data = openai_response_requests(messages)
     print("\n--- OpenAI answer ---")
@@ -483,7 +431,7 @@ def _grounded_requests(prompt: str, web_provider: str) -> None:
 
 def _grounded_sdk(prompt: str, web_provider: str) -> None:
     """Search ``web_provider`` (SDK), then answer grounded via the OpenAI SDK."""
-    messages = _grounded_messages(prompt, web_provider, "sdk")
+    messages = web_search.grounded_messages(prompt, web_provider, "sdk")
     print(f"\nAsking OpenAI ({OPENAI_MODEL}) via SDK...")
     data = openai_response_sdk(messages)
     print("\n--- OpenAI answer ---")
@@ -495,11 +443,12 @@ def _grounded_sdk(prompt: str, web_provider: str) -> None:
 # --------------------------------------------------------------------------- #
 def _require_external_provider(web_provider: str) -> None:
     """Reject ``--tool-call`` with a provider that cannot back the function."""
-    if web_provider in ("native", "none"):
-        raise SystemExit(
-            "--tool-call needs an external --web-provider (tavily, parallel, "
-            "glm); 'native' uses OpenAI's own tool and 'none' does not search."
-        )
+    web_search.require_external_provider(
+        web_provider,
+        ("native", "none"),
+        "--tool-call needs an external --web-provider (tavily, parallel, "
+        "glm); 'native' uses OpenAI's own tool and 'none' does not search.",
+    )
 
 
 def _run_tool_call_approach(
@@ -507,22 +456,19 @@ def _run_tool_call_approach(
 ) -> None:
     """Let OpenAI drive a single provider search itself, then answer.
 
-    The prompt goes straight to the model through the shared one-search driver
-    (``web_search.answer_with_tool_call``), backed by the external provider. The
-    ``chat`` callable is OpenAI Chat Completions (HTTP or SDK), matching
-    ``--approach``.
+    The prompt goes straight to the model through the shared driver
+    (``web_search.run_tool_call``), backed by the external provider. The ``chat``
+    callable is OpenAI Chat Completions (HTTP or SDK), matching ``--approach``.
     """
-    search_format.print_banner(
-        f"Approach: {search_approach}-tool-call "
-        f"({web_provider} {search_approach}, LLM-driven)"
-    )
-    print(f"\nAsking OpenAI ({OPENAI_MODEL}) with a web_search tool...")
     chat = _chat_requests if search_approach == "requests" else _chat_sdk
-    answer = web_search.answer_with_tool_call(
-        prompt, chat, web_provider=web_provider, approach=search_approach
+    web_search.run_tool_call(
+        prompt,
+        chat,
+        "OpenAI",
+        OPENAI_MODEL,
+        web_provider=web_provider,
+        approach=search_approach,
     )
-    print("\n--- OpenAI answer ---")
-    print(answer)
 
 
 # --------------------------------------------------------------------------- #
@@ -538,10 +484,14 @@ def approach_requests_chat(
         _require_external_provider(web_provider)
         _run_tool_call_approach(prompt, web_provider, "requests")
     elif web_provider == "native":
-        _banner("requests-chat (Responses API + native web_search tool)")
+        search_format.print_banner(
+            "Approach: requests-chat (Responses API + native web_search tool)"
+        )
         approach_native_requests(prompt)
     elif web_provider == "none":
-        _banner("requests-chat (plain Chat Completions, no web search)")
+        search_format.print_banner(
+            "Approach: requests-chat (plain Chat Completions, no web search)"
+        )
         approach_none_requests(prompt)
     else:
         _grounded_requests(prompt, web_provider)
@@ -557,10 +507,14 @@ def approach_sdk_chat(
         _require_external_provider(web_provider)
         _run_tool_call_approach(prompt, web_provider, "sdk")
     elif web_provider == "native":
-        _banner("sdk-chat (OpenAI SDK responses.create + native web_search)")
+        search_format.print_banner(
+            "Approach: sdk-chat (OpenAI SDK responses.create + native web_search)"
+        )
         approach_native_sdk(prompt)
     elif web_provider == "none":
-        _banner("sdk-chat (OpenAI SDK chat.completions, no web search)")
+        search_format.print_banner(
+            "Approach: sdk-chat (OpenAI SDK chat.completions, no web search)"
+        )
         approach_none_sdk(prompt)
     else:
         _grounded_sdk(prompt, web_provider)

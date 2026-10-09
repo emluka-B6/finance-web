@@ -48,8 +48,10 @@ from dotenv import load_dotenv
 # bare import resolves; importing this module as ``tools.parallel_search``
 # needs the fallback below.
 try:  # ``python tools/parallel_search.py``
+    import common
     import search_format
 except ImportError:  # ``import tools.parallel_search``
+    from tools import common
     from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -74,10 +76,7 @@ DEFAULT_NEWS_DAYS = 7
 LIVE_MAX_AGE_SECONDS = 600
 
 # The same question the other tools ask, so providers can be compared directly.
-DEFAULT_OBJECTIVE = (
-    "What is the current Fed interest rate, and when was it last changed? "
-    "Provide only the date of the last change and the rate value."
-)
+DEFAULT_OBJECTIVE = common.DEFAULT_PROMPT
 DEFAULT_SEARCH_QUERIES = [
     "Fed interest rate",
     "federal funds rate change",
@@ -90,17 +89,10 @@ DEFAULT_SEARCH_QUERIES = [
 # --------------------------------------------------------------------------- #
 def _get_parallel_client():
     """Build a ``Parallel`` client, with a hint if the SDK isn't installed."""
-    try:
-        from parallel import Parallel
-    except ImportError as exc:
-        raise SystemExit(
-            "The 'parallel-web' package is not installed. "
-            "Install it with: pip install parallel-web"
-        ) from exc
-
-    if not PARALLEL_API_KEY:
-        raise RuntimeError("PARALLEL_API_KEY is not set. Add it to .env first.")
-    return Parallel(api_key=PARALLEL_API_KEY)
+    return common.build_sdk_client(
+        "parallel", "Parallel", "parallel-web",
+        PARALLEL_API_KEY, "PARALLEL_API_KEY",
+    )
 
 
 def news_after_date(days: int = DEFAULT_NEWS_DAYS) -> str:
@@ -108,8 +100,12 @@ def news_after_date(days: int = DEFAULT_NEWS_DAYS) -> str:
     return (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
 
 
-def _normalise_queries(search_queries) -> list:
-    """Accept a list or a comma-separated string of keyword queries."""
+def normalise_queries(search_queries) -> list:
+    """Accept a list or a comma-separated string of keyword queries.
+
+    Public because ``tools/web_search.py`` reuses it for its provider-agnostic
+    query handling instead of keeping a second copy.
+    """
     if not search_queries:
         return []
     if isinstance(search_queries, str):
@@ -153,7 +149,7 @@ def build_payload(
 ) -> dict:
     """Build the JSON body for ``POST /v1/search`` (also the SDK kwargs)."""
     payload: dict = {
-        "search_queries": _normalise_queries(search_queries)
+        "search_queries": normalise_queries(search_queries)
         or DEFAULT_SEARCH_QUERIES,
     }
     if objective:
@@ -173,8 +169,12 @@ def build_payload(
     return payload
 
 
-def _excerpt_text(result: dict) -> str:
-    """Join a result's ``excerpts`` list into a single line."""
+def excerpt_text(result: dict) -> str:
+    """Join a result's ``excerpts`` list into a single line.
+
+    Public because ``tools/web_search.py`` reuses it when normalising Parallel
+    results instead of keeping a second copy.
+    """
     excerpts = result.get("excerpts") or []
     return " ... ".join(str(excerpt).replace("\n", " ") for excerpt in excerpts)
 
@@ -187,7 +187,7 @@ def print_sources(search_payload: dict, max_content: int = 600) -> None:
                 "title": result.get("title", ""),
                 "date": result.get("publish_date"),
                 "url": result.get("url", ""),
-                "text": _excerpt_text(result),
+                "text": excerpt_text(result),
             }
             for result in search_payload.get("results", [])
         ),
@@ -343,7 +343,7 @@ def run_search(
     )
 
     print(f"\nSearching Parallel ({approach}, mode={mode}) for:\n {objective!r}")
-    queries = _normalise_queries(search_queries) or DEFAULT_SEARCH_QUERIES
+    queries = normalise_queries(search_queries) or DEFAULT_SEARCH_QUERIES
     print(f"Queries: {', '.join(queries)}")
     if after_date:
         print(f"Published after: {after_date}")

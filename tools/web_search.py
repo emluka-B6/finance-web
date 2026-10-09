@@ -17,6 +17,12 @@ wrappers share, so there is one implementation of each step:
 * ``run_provider_search`` -- search, print the results, and return the payload.
 * ``answer_with_tool_call`` -- let an OpenAI-compatible chat drive a single
   provider search itself via a ``web_search`` tool call (``--tool-call``).
+* ``grounded_messages``   -- search and return the system/user messages that
+  ground the answer (shared by the GLM/GPT wrappers).
+* ``run_tool_call``       -- print the wrapper's banner/answer lines around
+  ``answer_with_tool_call`` (shared by every model wrapper).
+* ``require_external_provider`` -- guard ``--tool-call`` against a provider that
+  already searches natively.
 
 The ``=``-framed console banner is shared too (``search_format.print_banner``).
 
@@ -61,14 +67,6 @@ PROVIDER_DEFAULT_MAX_RESULTS = {
 # --------------------------------------------------------------------------- #
 # Result normalisation
 # --------------------------------------------------------------------------- #
-def _join_excerpts(result: dict) -> str:
-    """Join a Parallel result's ``excerpts`` list into a single line."""
-    excerpts = result.get("excerpts") or []
-    return " ... ".join(
-        str(excerpt).replace("\n", " ") for excerpt in excerpts
-    )
-
-
 def normalise_result(result: dict, web_provider: str = DEFAULT_WEB_PROVIDER) -> dict:
     """Map a provider result onto common title/url/date/text keys.
 
@@ -81,7 +79,7 @@ def normalise_result(result: dict, web_provider: str = DEFAULT_WEB_PROVIDER) -> 
             "title": result.get("title", ""),
             "url": result.get("url", ""),
             "date": result.get("publish_date"),
-            "text": _join_excerpts(result),
+            "text": parallel_search.excerpt_text(result),
         }
     if web_provider == "glm":
         return {
@@ -114,12 +112,12 @@ def normalise_results(
 
 
 def normalise_queries(search_queries) -> list:
-    """Accept a list or a comma-separated string of keyword queries."""
-    if not search_queries:
-        return []
-    if isinstance(search_queries, str):
-        search_queries = search_queries.split(",")
-    return [str(query).strip() for query in search_queries if str(query).strip()]
+    """Accept a list or a comma-separated string of keyword queries.
+
+    Delegates to ``tools/parallel_search.py`` so the splitting logic lives in a
+    single place across the shared module and the provider.
+    """
+    return parallel_search.normalise_queries(search_queries)
 
 
 
@@ -180,7 +178,7 @@ def print_provider_summary(
     ``print_provider_usage``), while Z.ai returns only raw results.
     """
     if web_provider == "tavily":
-        print(f"Tavily summary:\n {search_payload.get('answer', '')[:max_chars]}")
+        tavily_search.print_tavily_summary(search_payload, max_chars)
 
 
 def print_provider_usage(
@@ -252,6 +250,23 @@ def build_grounded_messages(
         f"Web search results:\n{context}"
     )
     return system, user
+
+
+def grounded_messages(prompt: str, web_provider: str, approach: str) -> list:
+    """Search ``web_provider`` and return the messages that ground the answer.
+
+    Shared by ``tools/glm.py`` and ``tools/gpt.py``, whose external-grounding
+    approaches are identical: run the provider search (which prints the banner,
+    sources and usage), then wrap the results in the system/user messages.
+    """
+    search_payload = run_provider_search(
+        prompt, web_provider=web_provider, approach=approach
+    )
+    system, user = build_grounded_messages(prompt, search_payload, web_provider)
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
 
 
 def run_provider_search(
@@ -407,4 +422,51 @@ def answer_with_tool_call(
     # Final answer, without tools, from the single search's evidence.
     answer = chat(messages)
     return answer.get("content") or ""
+
+
+# --------------------------------------------------------------------------- #
+# Wrapper helpers (shared banner/answer printing for the model wrappers)
+# --------------------------------------------------------------------------- #
+def require_external_provider(web_provider: str, blocked, hint: str) -> None:
+    """Reject ``--tool-call`` with a provider that cannot back the function tool.
+
+    ``blocked`` is the set of providers that already search natively (Z.ai's
+    ``native``, OpenAI's ``native``/``none``); ``hint`` is the wrapper-specific
+    message explaining what to pass instead.
+    """
+    if web_provider in blocked:
+        raise SystemExit(hint)
+
+
+def run_tool_call(
+    prompt: str,
+    chat,
+    name: str,
+    model: str,
+    web_provider: str = DEFAULT_WEB_PROVIDER,
+    approach: str = "requests",
+    max_results: int | None = None,
+) -> str:
+    """Let ``name`` drive a single provider search itself, then answer.
+
+    Prints the ``LLM-driven`` banner and the wrapper's "Asking ..."/"--- ...
+    answer ---" lines around the shared one-search driver
+    (``answer_with_tool_call``), which prints the per-search banner, sources and
+    usage. ``name``/``model`` only shape the console output ("DeepSeek",
+    "deepseek-flash").
+    """
+    search_format.print_banner(
+        f"Approach: {approach}-tool-call ({web_provider} {approach}, LLM-driven)"
+    )
+    print(f"\nAsking {name} ({model}) with a web_search tool...")
+    answer = answer_with_tool_call(
+        prompt,
+        chat,
+        web_provider=web_provider,
+        approach=approach,
+        max_results=max_results,
+    )
+    print(f"\n--- {name} answer ---")
+    print(answer)
+    return answer
 

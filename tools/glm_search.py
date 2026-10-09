@@ -44,8 +44,10 @@ from dotenv import load_dotenv
 # on ``sys.path``, so the bare import resolves; importing this module as
 # ``tools.glm_search`` needs the fallback below.
 try:  # ``python tools/glm_search.py``
+    import common
     import search_format
 except ImportError:  # ``import tools.glm_search``
+    from tools import common
     from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -61,10 +63,7 @@ DEFAULT_MAX_RESULTS = 5
 MAX_RESULTS_CAP = 50
 
 # The same question the other tools ask, so providers can be compared directly.
-DEFAULT_PROMPT = (
-    "What is the current Fed interest rate, and when was it last changed? "
-    "Provide only the date of the last change and the rate value."
-)
+DEFAULT_PROMPT = common.DEFAULT_PROMPT
 
 
 # --------------------------------------------------------------------------- #
@@ -75,17 +74,10 @@ def _get_zai_client():
 
     Shared with ``tools/glm.py``, whose SDK chat approach needs the same client.
     """
-    try:
-        from zai import ZaiClient
-    except ImportError as exc:
-        raise SystemExit(
-            "The 'zai-sdk' package is not installed. "
-            "Install it with: pip install zai-sdk"
-        ) from exc
-
-    if not ZAI_API_KEY:
-        raise RuntimeError("ZAI_API_KEY is not set. Add it to .env first.")
-    return ZaiClient(api_key=ZAI_API_KEY)
+    return common.build_sdk_client(
+        "zai", "ZaiClient", "zai-sdk",
+        ZAI_API_KEY, "ZAI_API_KEY",
+    )
 
 
 def _field(obj, name, default=None):
