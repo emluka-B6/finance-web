@@ -145,3 +145,90 @@ def test_driver_answers_without_search_when_model_declines(monkeypatch):
 
     answer = tool_call.answer_with_tool_call("q", chat, max_searches=1)
     assert answer == "No search needed."
+
+
+def _dsml_call(query: str) -> str:
+    """The DSML text DeepSeek emits for a single ``web_search`` call."""
+    return (
+        f"<{BAR}DSML{BAR}invoke name=\"web_search\">"
+        f"<{BAR}DSML{BAR}parameter name=\"query\" string=\"true\">{query}"
+        f"</{BAR}DSML{BAR}parameter>"
+        f"</{BAR}DSML{BAR}invoke>"
+    )
+
+
+def test_driver_only_one_search_when_dsml_in_final_turn(monkeypatch):
+    """A DSML call in the grounded turn is stripped, never searched again."""
+    searches = {"n": 0}
+
+    def fake_search(prompt, **kwargs):
+        searches["n"] += 1
+        return {"results": []}
+
+    monkeypatch.setattr(tool_call.web_search, "run_provider_search", fake_search)
+
+    replies = [_dsml_call("first"), _dsml_call("second")]
+    calls = {"n": 0}
+
+    def chat(messages, tools=None, tool_choice=None):
+        calls["n"] += 1
+        return {"role": "assistant", "content": replies[calls["n"] - 1]}
+
+    answer = tool_call.answer_with_tool_call("Q?", chat, max_searches=1)
+    assert searches["n"] == 1
+    assert calls["n"] == 2
+    assert answer == ""
+
+
+def test_driver_logs_dsml_recovery(monkeypatch, capsys):
+    """Recovering a tool-call-turn DSML call prints a console note."""
+    monkeypatch.setattr(
+        tool_call.web_search,
+        "run_provider_search",
+        lambda prompt, **kwargs: {"results": []},
+    )
+    replies = [_dsml_call("Fed rate 2026"), "The Fed held rates."]
+    calls = {"n": 0}
+
+    def chat(messages, tools=None, tool_choice=None):
+        calls["n"] += 1
+        return {"role": "assistant", "content": replies[calls["n"] - 1]}
+
+    tool_call.answer_with_tool_call("Fed?", chat, max_searches=1)
+    out = capsys.readouterr().out
+    assert "[web_search] DSML tool call in tool-call turn" in out
+    assert "recovered and run" in out
+    assert "web_search(Fed rate 2026)" in out
+
+
+def test_driver_logs_stripped_final_dsml(monkeypatch, capsys):
+    """A DSML stray in the grounded turn is logged as stripped."""
+    monkeypatch.setattr(
+        tool_call.web_search,
+        "run_provider_search",
+        lambda prompt, **kwargs: {"results": []},
+    )
+    replies = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "web_search", "arguments": '{"query": "q"}'},
+                }
+            ],
+        },
+        {"role": "assistant", "content": _dsml_call("stray")},
+    ]
+    calls = {"n": 0}
+
+    def chat(messages, tools=None, tool_choice=None):
+        calls["n"] += 1
+        return replies[calls["n"] - 1]
+
+    tool_call.answer_with_tool_call("Q?", chat, max_searches=1)
+    out = capsys.readouterr().out
+    assert "[web_search] DSML tool call in final answer" in out
+    assert "stripped (no extra search)" in out

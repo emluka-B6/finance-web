@@ -21,7 +21,12 @@ overridden at runtime from the Settings page (in-memory, per-process):
 import os
 
 import requests
-from urllib.parse import urlparse
+
+# The OpenAI Responses API payload parsing (answer text, cited/searched URLs) is
+# shared with tools/gpt.py; project root is on sys.path at runtime (the app is
+# launched with ``python -m server.app``), so the ``tools`` package import
+# resolves. See tools/openai_responses.py.
+from tools import openai_responses
 
 LLM_API_KEY_DICT = {
     "openai": os.environ.get("OPENAI_API_KEY"),
@@ -170,50 +175,11 @@ def _query_chat(prompt):
     return content
 
 
-def _extract_urls(data):
-    """Collect URLs from an OpenAI Responses API result.
-
-    Returns a tuple ``(cited, searched)`` of URL entry dicts::
-
-        {"url": str, "title": str, "hostname": str}
-
-    ``cited`` are the URLs actually cited in the assistant's final answer
-    (message ``url_citation`` annotations) - the subset the model considered
-    useful. ``searched`` are every source the web-search tool retrieved
-    (``web_search_call.action.sources``) - the raw crawl list, which is far
-    larger and mostly noise.
-    """
-    searched = []
-    for item in data.get("output", []) or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "web_search_call":
-            for src in (item.get("action") or {}).get("sources", []) or []:
-                if isinstance(src, dict) and src.get("url"):
-                    searched.append(_source_entry(src))
-
-    cited = []
-    for item in data.get("output", []) or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "message":
-            for block in item.get("content", []) or []:
-                if not isinstance(block, dict):
-                    continue
-                for ann in block.get("annotations", []) or []:
-                    if isinstance(ann, dict) and ann.get("url"):
-                        cited.append(_source_entry(ann))
-
-    return cited, searched
-
-
-def _source_entry(src):
-    """Normalize a web-search source/annotation dict into a URL entry."""
-    url = src.get("url") or ""
-    hostname = (src.get("hostname") or "").lower().lstrip("www.")
-    if not hostname:
-        hostname = urlparse(url).netloc.lower().lstrip("www.")
-    return {"url": url, "title": src.get("title") or "", "hostname": hostname}
+# The Responses API payload parsing is shared with tools/gpt.py; these aliases
+# keep the module's existing ``_extract_urls``/``_source_entry`` names (used by
+# server/wig20.py and server/tests/test_wig20.py) working unchanged.
+_extract_urls = openai_responses.extract_sources
+_source_entry = openai_responses.source_entry
 
 
 def _dedupe_by_hostname(entries):
@@ -277,15 +243,5 @@ def _query_with_web_search(prompt):
     return content, cited, searched
 
 
-def _extract_response_text(data):
-    """Extract the assistant's text from an OpenAI Responses API payload."""
-    if "output_text" in data:
-        return data["output_text"]
-
-    parts = []
-    for item in data.get("output", []):
-        if item.get("type") == "message":
-            for c in item.get("content", []):
-                if c.get("type") in ("output_text", "text"):
-                    parts.append(c.get("text", ""))
-    return "".join(parts)
+# Shared with tools/gpt.py (see tools/openai_responses.py).
+_extract_response_text = openai_responses.extract_response_text

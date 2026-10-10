@@ -90,7 +90,6 @@ import argparse
 import json
 import os
 from typing import Any, cast
-from urllib.parse import urlparse
 
 import requests
 from dotenv import load_dotenv
@@ -102,12 +101,14 @@ from dotenv import load_dotenv
 try:  # ``python tools/gpt.py``
     import common
     import llm_chat
+    import openai_responses
     import search_format
     import tool_call
     import web_search
 except ImportError:  # ``import tools.gpt``
     from tools import common
     from tools import llm_chat
+    from tools import openai_responses
     from tools import search_format
     from tools import tool_call
     from tools import web_search
@@ -145,68 +146,9 @@ def _build_web_search_tool() -> dict[str, str]:
     return {"type": "web_search"}
 
 
-def _extract_response_text(data: dict) -> str:
-    """Extract the assistant's text from an OpenAI Responses API payload."""
-    if data.get("output_text"):
-        return data["output_text"]
-
-    parts = []
-    for item in data.get("output", []) or []:
-        if not isinstance(item, dict) or item.get("type") != "message":
-            continue
-        for block in item.get("content", []) or []:
-            if isinstance(block, dict) and block.get("type") in ("output_text", "text"):
-                parts.append(block.get("text", ""))
-    return "".join(parts)
-
-
-def _source_entry(src: dict) -> dict:
-    """Normalize a web-search source/annotation dict into a URL entry."""
-    url = src.get("url") or ""
-    hostname = (src.get("hostname") or "").lower().lstrip("www.")
-    if not hostname:
-        hostname = urlparse(url).netloc.lower().lstrip("www.")
-    return {"url": url, "title": src.get("title") or "", "hostname": hostname}
-
-
-def _extract_sources(data: dict) -> tuple:
-    """Collect URLs from an OpenAI Responses API payload.
-
-    Returns a tuple ``(cited, searched)`` of URL entry dicts::
-
-        {"url": str, "title": str, "hostname": str}
-
-    ``cited`` are the URLs referenced in the assistant's final answer
-    (``url_citation`` annotations); ``searched`` are every source the web-search
-    tool retrieved (``web_search_call.action.sources``).
-    """
-    searched = []
-    for item in data.get("output", []) or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "web_search_call":
-            for src in (item.get("action") or {}).get("sources", []) or []:
-                if isinstance(src, dict) and src.get("url"):
-                    searched.append(_source_entry(src))
-
-    cited = []
-    for item in data.get("output", []) or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "message":
-            for block in item.get("content", []) or []:
-                if not isinstance(block, dict):
-                    continue
-                for ann in block.get("annotations", []) or []:
-                    if isinstance(ann, dict) and ann.get("url"):
-                        cited.append(_source_entry(ann))
-
-    return cited, searched
-
-
 def _print_sources(data: dict) -> None:
     """Print the cited URLs and the raw sources the search tool retrieved."""
-    cited, searched = _extract_sources(data)
+    cited, searched = openai_responses.extract_sources(data)
 
     print("\n--- Cited URLs (url_citation annotations) ---")
     if not cited:
@@ -384,7 +326,7 @@ def approach_native_requests(prompt: str) -> None:
     print(f"\nAsking OpenAI ({OPENAI_MODEL}) with web search for: {prompt!r}")
     data = openai_response_requests(prompt, tools=[_build_web_search_tool()])
     print("\n--- OpenAI answer ---")
-    print(_extract_response_text(data))
+    print(openai_responses.extract_response_text(data))
     _print_sources(data)
 
     print("\n--- Raw response (to inspect citations/search results) ---")
@@ -396,7 +338,7 @@ def approach_native_sdk(prompt: str) -> None:
     print(f"\nAsking OpenAI ({OPENAI_MODEL}) with web search via SDK...")
     data = openai_response_sdk(prompt, tools=[_build_web_search_tool()])
     print("\n--- OpenAI answer ---")
-    print(_extract_response_text(data))
+    print(openai_responses.extract_response_text(data))
     _print_sources(data)
 
 
@@ -430,7 +372,7 @@ def _grounded_requests(prompt: str, web_provider: str, **search_options) -> None
     print(f"\nAsking OpenAI ({OPENAI_MODEL})...")
     data = openai_response_requests(messages)
     print("\n--- OpenAI answer ---")
-    print(_extract_response_text(data))
+    print(openai_responses.extract_response_text(data))
 
 
 def _grounded_sdk(prompt: str, web_provider: str, **search_options) -> None:
@@ -441,7 +383,7 @@ def _grounded_sdk(prompt: str, web_provider: str, **search_options) -> None:
     print(f"\nAsking OpenAI ({OPENAI_MODEL}) via SDK...")
     data = openai_response_sdk(messages)
     print("\n--- OpenAI answer ---")
-    print(_extract_response_text(data))
+    print(openai_responses.extract_response_text(data))
 
 
 # --------------------------------------------------------------------------- #

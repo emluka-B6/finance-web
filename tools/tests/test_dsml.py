@@ -74,3 +74,33 @@ def test_dsml_is_stripped_from_surrounding_answer():
     assert "DSML" not in cleaned
     assert cleaned == "Let me search.\n\nDone."
 
+
+def _wrapped_dsml_call(query: str, marker: str) -> str:
+    """Build the ``function_calls``-wrapped DSML text DeepSeek emits per call."""
+    return (
+        f"<{marker}function_calls>\n"
+        f'<{marker}invoke name="web_search">\n'
+        f'<{marker}parameter name="query" string="true">{query}</{marker}parameter>\n'
+        f"</{marker}invoke>\n"
+        f"</{marker}function_calls>"
+    )
+
+
+def test_recovers_query_from_function_calls_wrapper():
+    calls, cleaned = dsml.dsml_tool_calls(
+        _wrapped_dsml_call("Fed rate 2026", marker=dsml.DSML_TOKEN)
+    )
+    assert len(calls) == 1
+    assert calls[0]["function"]["name"] == "web_search"
+    assert calls[0]["function"]["arguments"] == '{"query": "Fed rate 2026"}'
+    # The wrapper tags are stripped too, leaving nothing but whitespace.
+    assert cleaned == ""
+
+
+def test_accepts_doubled_fullwidth_marker():
+    # The console renders the delimiter as a doubled bar; the parser must cope.
+    doubled = "\uff5c\uff5cDSML\uff5c\uff5c"
+    calls, _ = dsml.dsml_tool_calls(_wrapped_dsml_call("rates", marker=doubled))
+    assert len(calls) == 1
+    assert calls[0]["function"]["arguments"] == '{"query": "rates"}'
+

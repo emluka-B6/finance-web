@@ -148,7 +148,7 @@ source .venv/bin/activate
 pytest
 ```
 
-Tests are located in `server/tests` and use pytest fixtures and mocks to avoid relying on live external services where applicable.
+Tests are located in `server/tests` (the Flask application) and `tools/tests` (the standalone `tools/` scripts and their shared modules). They use pytest fixtures and mocks to avoid relying on live external services where applicable.
 
 ## Project layout
 
@@ -163,6 +163,8 @@ first_web_app/
 │   ├── user.py             # Authentication and user management
 │   ├── templates/          # Jinja templates
 │   └── tests/              # Pytest suite
+├── tools/                  # Standalone web-search/LLM scripts + shared modules
+│   └── tests/              # Pytest suite for tools/
 ├── misc/                   # SQLAlchemy models and extension setup
 └── pytest.ini              # Pytest configuration
 ```
