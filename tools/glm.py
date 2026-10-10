@@ -60,6 +60,12 @@ Usage::
     python tools/glm.py --tool-call --web-provider parallel
     python tools/glm.py --tool-call --web-provider tavily --approach sdk-chat
 
+    # Recency/scope: widen or disable the search window, and let the model run
+    # more than one search before it must answer (--max-searches):
+    python tools/glm.py --web-provider tavily --time-range month
+    python tools/glm.py --web-provider parallel --news 3 --live
+    python tools/glm.py --tool-call --web-provider tavily --max-searches 3
+
     # Standalone Web Search API, without the chat step:
     python tools/glm_search.py --approach sdk
 """
@@ -279,18 +285,22 @@ def approach_native_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 # External grounding: Tavily / Parallel results passed to the chat
 # --------------------------------------------------------------------------- #
-def _grounded_requests(prompt: str, web_provider: str) -> None:
+def _grounded_requests(prompt: str, web_provider: str, **search_options) -> None:
     """Search ``web_provider`` (requests), then a grounded Z.ai answer."""
-    messages = web_search.grounded_messages(prompt, web_provider, "requests")
+    messages = web_search.grounded_messages(
+        prompt, web_provider, "requests", **search_options
+    )
     print(f"\nAsking Z.ai ({ZAI_MODEL})...")
     data = zai_chat_requests(messages)
     print("\n--- Z.ai answer ---")
     print(llm_chat.chat_content(data))
 
 
-def _grounded_sdk(prompt: str, web_provider: str) -> None:
+def _grounded_sdk(prompt: str, web_provider: str, **search_options) -> None:
     """Search ``web_provider`` (SDK), then answer grounded via the Z.ai SDK."""
-    messages = web_search.grounded_messages(prompt, web_provider, "sdk")
+    messages = web_search.grounded_messages(
+        prompt, web_provider, "sdk", **search_options
+    )
     print(f"\nAsking Z.ai ({ZAI_MODEL}) via SDK...")
     response = zai_chat_sdk(messages)
     print("\n--- Z.ai answer ---")
@@ -311,9 +321,13 @@ def _require_external_provider(web_provider: str) -> None:
 
 
 def _run_tool_call_approach(
-    prompt: str, web_provider: str, search_approach: str
+    prompt: str,
+    web_provider: str,
+    search_approach: str,
+    max_searches: int,
+    **search_options,
 ) -> None:
-    """Let Z.ai drive a single provider search itself, then answer.
+    """Let Z.ai drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
     (``web_search.run_tool_call``), backed by the external provider. The ``chat``
@@ -327,6 +341,8 @@ def _run_tool_call_approach(
         ZAI_MODEL,
         web_provider=web_provider,
         approach=search_approach,
+        max_searches=max_searches,
+        **search_options,
     )
 
 
@@ -337,36 +353,44 @@ def approach_requests_chat(
     prompt: str,
     web_provider: str = DEFAULT_WEB_PROVIDER,
     tool_call: bool = False,
+    max_searches: int = 1,
+    **search_options,
 ) -> None:
     """Z.ai chat via raw HTTP: native, grounded, or model-driven tool call."""
     if tool_call:
         _require_external_provider(web_provider)
-        _run_tool_call_approach(prompt, web_provider, "requests")
+        _run_tool_call_approach(
+            prompt, web_provider, "requests", max_searches, **search_options
+        )
     elif web_provider == DEFAULT_WEB_PROVIDER:
         search_format.print_banner(
             "Approach: requests-chat (Z.ai chat + native web_search tool)"
         )
         approach_native_requests(prompt)
     else:
-        _grounded_requests(prompt, web_provider)
+        _grounded_requests(prompt, web_provider, **search_options)
 
 
 def approach_sdk_chat(
     prompt: str,
     web_provider: str = DEFAULT_WEB_PROVIDER,
     tool_call: bool = False,
+    max_searches: int = 1,
+    **search_options,
 ) -> None:
     """Z.ai chat via the SDK: native, grounded, or model-driven tool call."""
     if tool_call:
         _require_external_provider(web_provider)
-        _run_tool_call_approach(prompt, web_provider, "sdk")
+        _run_tool_call_approach(
+            prompt, web_provider, "sdk", max_searches, **search_options
+        )
     elif web_provider == DEFAULT_WEB_PROVIDER:
         search_format.print_banner(
             "Approach: sdk-chat (ZaiClient chat + native web_search tool)"
         )
         approach_native_sdk(prompt)
     else:
-        _grounded_sdk(prompt, web_provider)
+        _grounded_sdk(prompt, web_provider, **search_options)
 
 
 # --------------------------------------------------------------------------- #
@@ -406,6 +430,14 @@ def parse_arguments() -> argparse.Namespace:
         "backed by the external --web-provider: the prompt goes straight to "
         "the model, which decides what to search (needs a non-native provider)",
     )
+    parser.add_argument(
+        "--max-searches",
+        type=int,
+        default=1,
+        help="With --tool-call, how many provider searches the model may run "
+        "before it must answer (default: %(default)s)",
+    )
+    web_search.add_search_option_arguments(parser)
     return parser.parse_args()
 
 
@@ -415,7 +447,12 @@ def main() -> int:
         "requests-chat": approach_requests_chat,
         "sdk-chat": approach_sdk_chat,
     }
-    options = {"web_provider": args.web_provider, "tool_call": args.tool_call}
+    options = {
+        "web_provider": args.web_provider,
+        "tool_call": args.tool_call,
+        "max_searches": args.max_searches,
+        **web_search.search_option_values(args),
+    }
 
     approaches[args.approach](args.prompt, **options)
     return 0

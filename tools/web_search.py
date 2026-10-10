@@ -28,6 +28,14 @@ wrappers share, so there is one implementation of each step:
   ``answer_with_tool_call`` (shared by every model wrapper).
 * ``require_external_provider`` -- guard ``--tool-call`` against a provider that
   already searches natively.
+* ``add_search_option_arguments`` / ``search_option_values`` -- the shared
+  recency/scope CLI flags (``--time-range``, ``--topic``, ``--mode``,
+  ``--news``, ``--after-date``, ``--live``, ``--location``, ``--max-results``)
+  and the parsed values, reused by every model wrapper.
+* ``normalise_time_range`` / ``time_range_after_date`` -- map the shared
+  ``--time-range`` window onto Tavily's literal and Parallel's ``after_date``.
+* ``tool_call_arguments`` -- parse a tool call's JSON arguments, so the tool-call
+  driver can read the model's optional ``time_range``/``max_results``.
 
 The ``=``-framed console banner is shared too (``search_format.print_banner``).
 
@@ -68,6 +76,37 @@ PROVIDER_DEFAULT_MAX_RESULTS = {
     "parallel": 10,
     "glm": glm_search.DEFAULT_MAX_RESULTS,
 }
+
+# Shared recency window options for ``--time-range``. Tavily accepts the
+# literals directly ("day"/"week"/"month"/"year"); Parallel has only a lower
+# bound (``after_date``), so a window is converted to "N days ago"; Z.ai's
+# standalone API has no recency control, so the value is ignored there. ``none``
+# (or ``None``) disables the filter entirely.
+#
+# The shared default is ``month``: it is wide enough to still reach an event
+# from the middle of the previous month (the "missing exact day" failure came
+# from Tavily's old hardcoded ``week`` window), while keeping a mild freshness
+# bias. Pass ``--time-range none`` to remove the filter (maximum recall, the old
+# Parallel behaviour) or ``week``/``day`` to reproduce the previous Tavily runs.
+TIME_RANGES = ("none", "day", "week", "month", "year")
+TIME_RANGE_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+DEFAULT_TIME_RANGE = "month"
+
+
+def normalise_time_range(time_range):
+    """Map ``--time-range`` to Tavily's literal, or ``None`` for "no filter"."""
+    if not time_range or time_range == "none":
+        return None
+    return time_range
+
+
+def time_range_after_date(time_range):
+    """Convert a recency window into a Parallel ``after_date`` (or ``None``)."""
+    days = TIME_RANGE_DAYS.get(time_range or "")
+    if days is None:
+        return None
+    return parallel_search.news_after_date(days)
+
 
 
 # --------------------------------------------------------------------------- #
@@ -136,6 +175,12 @@ def search_web(
     approach: str = "requests",
     max_results: int | None = None,
     queries=None,
+    time_range: str | None = DEFAULT_TIME_RANGE,
+    topic: str | None = None,
+    mode: str | None = None,
+    after_date: str | None = None,
+    live: bool = False,
+    location: str | None = None,
 ) -> dict:
     """Search with the selected provider and return its native payload.
 
@@ -143,6 +188,16 @@ def search_web(
     ``"sdk"``). Parallel is objective-first, so the prompt becomes the
     ``objective`` and, unless ``queries`` is given, the sole keyword query;
     Tavily and Z.ai (GLM) take the prompt as their plain query.
+
+    The recency/scope knobs are provider-specific and applied per branch:
+
+    * ``time_range`` (``none``/``day``/``week``/``month``/``year``) filters
+      Tavily by publication date; for Parallel it is converted to an
+      ``after_date`` lower bound (see ``time_range_after_date``); GLM ignores it.
+    * ``topic`` selects Tavily's ``general``/``news``/``finance`` (``None`` keeps
+      Tavily's own default).
+    * ``mode``/``after_date``/``live``/``location`` are Parallel-only and are
+      forwarded verbatim; ``after_date`` takes precedence over ``time_range``.
     """
     if web_provider not in WEB_PROVIDERS:
         raise ValueError(
@@ -153,7 +208,11 @@ def search_web(
         max_results = PROVIDER_DEFAULT_MAX_RESULTS[web_provider]
     if web_provider == "tavily":
         return tavily_search.search(
-            prompt, approach=approach, max_results=max_results
+            prompt,
+            approach=approach,
+            max_results=max_results,
+            time_range=normalise_time_range(time_range),
+            topic=topic,
         )
     if web_provider == "glm":
         return glm_search.search(
@@ -163,7 +222,11 @@ def search_web(
         prompt,
         search_queries=normalise_queries(queries) or [prompt],
         approach=approach,
+        mode=mode or parallel_search.DEFAULT_MODE,
         max_results=max_results,
+        after_date=after_date or time_range_after_date(time_range),
+        location=location,
+        live=live,
     )
 
 
@@ -258,15 +321,21 @@ def build_grounded_messages(
     return system, user
 
 
-def grounded_messages(prompt: str, web_provider: str, approach: str) -> list:
+def grounded_messages(
+    prompt: str, web_provider: str, approach: str, **search_options
+) -> list:
     """Search ``web_provider`` and return the messages that ground the answer.
 
     Shared by ``tools/glm.py`` and ``tools/gpt.py``, whose external-grounding
     approaches are identical: run the provider search (which prints the banner,
     sources and usage), then wrap the results in the system/user messages.
+
+    ``**search_options`` are the recency/scope knobs forwarded to
+    ``run_provider_search`` (``max_results``, ``queries``, ``time_range``,
+    ``topic``, ``mode``, ``after_date``, ``live``, ``location``).
     """
     search_payload = run_provider_search(
-        prompt, web_provider=web_provider, approach=approach
+        prompt, web_provider=web_provider, approach=approach, **search_options
     )
     system, user = build_grounded_messages(prompt, search_payload, web_provider)
     return [
@@ -282,24 +351,46 @@ def run_provider_search(
     max_results: int | None = None,
     queries=None,
     chat_label: str = "chat",
+    time_range: str | None = DEFAULT_TIME_RANGE,
+    topic: str | None = None,
+    mode: str | None = None,
+    after_date: str | None = None,
+    live: bool = False,
+    location: str | None = None,
 ) -> dict:
     """Search with one provider implementation and print its results.
 
     Prints the same banner and detail blocks every wrapper uses, then returns
     the raw payload for the caller's LLM step. ``chat_label`` only shapes the
-    banner: ``"chat"`` renders ``requests-chat (tavily requests)``.
+    banner: ``"chat"`` renders ``requests-chat (tavily requests)``. The remaining
+    knobs are forwarded to ``search_web`` (see it for their per-provider effect).
     """
     search_format.print_banner(
         f"Approach: {approach}-{chat_label} ({web_provider} {approach})"
     )
 
     print(f"\nSearching {web_provider} ({approach}) for:\n {prompt!r}")
+    if web_provider == "tavily" and time_range:
+        print(f"Time range: {time_range!r}, topic: {topic!r}")
+    elif web_provider == "parallel":
+        print(
+            f"Parallel mode: {mode or parallel_search.DEFAULT_MODE}, "
+            f"time_range: {time_range!r}, "
+            f"after_date: {after_date or time_range_after_date(time_range)!r}, "
+            f"live: {live}"
+        )
     search_payload = search_web(
         prompt,
         web_provider=web_provider,
         approach=approach,
         max_results=max_results,
         queries=queries,
+        time_range=time_range,
+        topic=topic,
+        mode=mode,
+        after_date=after_date,
+        live=live,
+        location=location,
     )
     print_provider_summary(search_payload, web_provider)
     print_provider_results(search_payload, web_provider)
@@ -320,7 +411,9 @@ WEB_SEARCH_TOOL = {
         "name": "web_search",
         "description": (
             "Search the live web for current information. Returns the top "
-            "matching pages with their title, URL, date and content."
+            "matching pages with their title, URL, date and content. Can be "
+            "called again with a different query or a wider time_range if the "
+            "first results do not answer the question."
         ),
         "parameters": {
             "type": "object",
@@ -328,7 +421,24 @@ WEB_SEARCH_TOOL = {
                 "query": {
                     "type": "string",
                     "description": "The search query to run.",
-                }
+                },
+                "time_range": {
+                    "type": "string",
+                    "enum": ["day", "week", "month", "year"],
+                    "description": (
+                        "Only return pages published within this window. Use a "
+                        "wider window (e.g. 'year') to reach older pages when "
+                        "the exact date or detail is missing; omit to use the "
+                        "provider's default."
+                    ),
+                },
+                "max_results": {
+                    "type": "integer",
+                    "description": (
+                        "Maximum number of results to return. Omit to use the "
+                        "provider's own cap."
+                    ),
+                },
             },
             "required": ["query"],
         },
@@ -339,10 +449,26 @@ WEB_SEARCH_TOOL = {
 # keeps the grounded system/user pair from ``build_grounded_messages`` instead.
 TOOL_CALL_SYSTEM_PROMPT = (
     "You are a helpful assistant with access to a web_search tool for current "
-    "information. Call it once with a query that will find what you need, then "
-    "answer using the results it returns and cite the sources you used. If the "
-    "results do not contain the answer, say so."
+    "information. Call it to find what you need, then answer using the results "
+    "it returns and cite the sources you used. If the results do not contain "
+    "the answer, or are missing a specific detail such as an exact date, call "
+    "the tool again with a more targeted query or a wider time_range before "
+    "answering. If the results still do not contain the answer, say so."
 )
+
+
+def tool_call_arguments(tool_call: dict) -> dict:
+    """Parse a tool call's JSON ``arguments`` into a dict.
+
+    Returns an empty dict when the arguments are missing or malformed, so the
+    caller can fall back to its own defaults rather than the turn failing.
+    """
+    arguments = tool_call.get("function", {}).get("arguments") or "{}"
+    try:
+        parsed = json.loads(arguments)
+    except json.JSONDecodeError:
+        parsed = {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def tool_call_query(tool_call: dict, fallback: str) -> str:
@@ -351,12 +477,7 @@ def tool_call_query(tool_call: dict, fallback: str) -> str:
     Falls back to ``fallback`` if the model omitted or malformed the argument,
     so a search still happens rather than the turn failing.
     """
-    arguments = tool_call.get("function", {}).get("arguments") or "{}"
-    try:
-        parsed = json.loads(arguments)
-    except json.JSONDecodeError:
-        parsed = {}
-    return parsed.get("query") or fallback
+    return tool_call_arguments(tool_call).get("query") or fallback
 
 
 def tool_search_result(
@@ -485,59 +606,93 @@ def answer_with_tool_call(
     approach: str = "requests",
     max_results: int | None = None,
     chat_label: str = "tool-call",
+    time_range: str | None = DEFAULT_TIME_RANGE,
+    topic: str | None = None,
+    mode: str | None = None,
+    after_date: str | None = None,
+    live: bool = False,
+    location: str | None = None,
+    max_searches: int = 1,
 ) -> str:
-    """Run the one-search tool-call exchange and return the model's answer.
+    """Run the tool-call exchange and return the model's answer.
 
     ``chat`` is a callable ``chat(messages, tools=None, tool_choice=None)`` that
     posts to an OpenAI-compatible chat endpoint and returns the assistant
     ``message`` dict; ``tools/deepseek.py`` and ``tools/glm.py`` pass their own
-    (their auth, URL and model stay in the wrapper). Exactly one search runs --
-    the model picks the query on the first turn, the provider runs it once, and
-    the results ground a second, tool-less turn -- which is the same one-search
-    budget the pre-search mode spends, so providers stay comparable.
+    (their auth, URL and model stay in the wrapper).
+
+    ``max_searches`` bounds how many provider searches the model may run before
+    it must answer (at least 1). The default (1) keeps the original behaviour --
+    the model picks a query, the provider runs it once, and the results ground a
+    tool-less answer -- so providers stay comparable with the pre-search mode.
+    Raising it lets the model recover from a first search that missed a detail
+    (e.g. the exact date), re-querying or widening ``time_range``.
 
     ``tool_choice`` stays ``"auto"`` because DeepSeek's thinking mode (the
     default ``deepseek-flash``) rejects a forced ``tool_choice`` with HTTP 400,
-    so the single-search guarantee is enforced here rather than by the API.
+    so the search budget is enforced here rather than by the API.
 
     The one wrinkle is that DeepSeek's thinking-mode models sometimes return the
     call as DSML text in ``content`` instead of the structured ``tool_calls``
-    field (see ``dsml_tool_calls``). A call recovered from the first turn is run
-    like any other -- still the one search -- and any DSML left in the grounded
-    answer is stripped so the raw markup is never printed. Either encounter is
-    reported on the console by ``log_dsml_tool_calls``.
+    field (see ``dsml_tool_calls``). A call recovered on a turn within budget is
+    run like any other; any DSML left in the grounded answer is stripped so the
+    raw markup is never printed. Either encounter is reported on the console by
+    ``log_dsml_tool_calls``.
+
+    The recency/scope knobs (``time_range``/``topic``/``mode``/``after_date``/
+    ``live``/``location``) set the defaults for every search; the model may
+    override ``time_range`` and ``max_results`` per call through the tool's
+    arguments.
     """
+    max_searches = max(1, max_searches)
     messages = [
         {"role": "system", "content": TOOL_CALL_SYSTEM_PROMPT},
         {"role": "user", "content": prompt},
     ]
 
+    searches = 0
     message = chat(messages, tools=[WEB_SEARCH_TOOL], tool_choice="auto")
-    tool_calls = message.get("tool_calls") or []
-    if not tool_calls:
-        # DeepSeek's thinking mode sometimes returns the call as DSML text in
-        # ``content`` instead of ``tool_calls``; recover it so the one search
-        # still runs rather than the raw markup being returned as the answer.
-        tool_calls, cleaned = dsml_tool_calls(message.get("content") or "")
-        if tool_calls:
-            log_dsml_tool_calls(tool_calls, "first turn", executed=True)
-            message["content"] = cleaned
-            message["tool_calls"] = tool_calls
+    while searches < max_searches:
+        tool_calls = message.get("tool_calls") or []
+        if not tool_calls:
+            # DeepSeek's thinking mode sometimes returns the call as DSML text
+            # in ``content`` instead of ``tool_calls``; recover it so the search
+            # still runs rather than the raw markup being returned as the answer.
+            tool_calls, cleaned = dsml_tool_calls(message.get("content") or "")
+            if tool_calls:
+                log_dsml_tool_calls(tool_calls, "tool-call turn", executed=True)
+                message["content"] = cleaned
+                message["tool_calls"] = tool_calls
 
-    if tool_calls:
+        if not tool_calls:
+            # The model answered without searching (or stopped asking); its
+            # message already is the answer.
+            break
+
         # Keep only the first call so a model that emits several parallel calls
-        # still triggers a single search.
+        # still triggers a single search per turn.
         tool_call = tool_calls[0]
         message["tool_calls"] = [tool_call]
         messages.append(message)
 
+        # The model may widen the window or ask for more results per call.
+        arguments = tool_call_arguments(tool_call)
+        call_time_range = arguments.get("time_range") or time_range
+        call_max_results = arguments.get("max_results") or max_results
+
         # ``run_provider_search`` prints the per-call banner, sources and usage.
         search_payload = run_provider_search(
-            tool_call_query(tool_call, prompt),
+            arguments.get("query") or prompt,
             web_provider=web_provider,
             approach=approach,
-            max_results=max_results,
+            max_results=call_max_results,
             chat_label=chat_label,
+            time_range=call_time_range,
+            topic=topic,
+            mode=mode,
+            after_date=after_date,
+            live=live,
+            location=location,
         )
         messages.append(
             {
@@ -546,12 +701,17 @@ def answer_with_tool_call(
                 "content": tool_search_result(search_payload, web_provider),
             }
         )
+        searches += 1
 
-        # Grounded answer, without tools, from the single search's evidence.
-        message = chat(messages)
+        if searches >= max_searches:
+            # The search budget is spent: ask for the grounded answer, without
+            # tools, from the evidence gathered so far.
+            message = chat(messages)
+            break
+        message = chat(messages, tools=[WEB_SEARCH_TOOL], tool_choice="auto")
 
-    # The one-search budget is spent, so any DSML left in the final answer is
-    # only stripped (and logged) -- never turned into another search.
+    # Any DSML left in the final answer is only stripped (and logged) -- the
+    # search budget is spent, so it is never turned into another search.
     stray_calls, answer = dsml_tool_calls(message.get("content") or "")
     if stray_calls:
         log_dsml_tool_calls(stray_calls, "final answer", executed=False)
@@ -572,6 +732,96 @@ def require_external_provider(web_provider: str, blocked, hint: str) -> None:
         raise SystemExit(hint)
 
 
+def add_search_option_arguments(parser) -> None:
+    """Add the shared recency/scope flags to a wrapper's ``argparse`` parser.
+
+    Covers the knobs that apply across the model wrappers: ``--max-results``,
+    ``--time-range`` and ``--topic`` (Tavily), and ``--mode``/``--news``/
+    ``--after-date``/``--live``/``--location`` (Parallel). The provider-specific
+    flags are harmless no-ops for providers that do not use them.
+    """
+    parser.add_argument(
+        "--max-results",
+        type=int,
+        default=None,
+        help="Results to request; defaults to the provider's own cap "
+        "(5 tavily, 10 parallel, 5 glm)",
+    )
+    parser.add_argument(
+        "--time-range",
+        choices=list(TIME_RANGES),
+        default=DEFAULT_TIME_RANGE,
+        help="Only pages published within this window ('none' disables the "
+        "filter); used by tavily and converted to after_date for parallel "
+        "(default: %(default)s)",
+    )
+    parser.add_argument(
+        "--topic",
+        choices=["general", "news", "finance"],
+        default=None,
+        help="Tavily topic (default: the provider's own)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=list(parallel_search.PARALLEL_MODES),
+        default=None,
+        help="Parallel search mode (default: parallel's own 'fast')",
+    )
+    parser.add_argument(
+        "--news",
+        type=int,
+        nargs="?",
+        const=parallel_search.DEFAULT_NEWS_DAYS,
+        default=None,
+        metavar="DAYS",
+        help="Parallel only: keep results published in the last DAYS days",
+    )
+    parser.add_argument(
+        "--after-date",
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="Parallel only: earliest publication date; overrides --news and "
+        "--time-range",
+    )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Parallel only: skip cached index content (fresher but slower)",
+    )
+    parser.add_argument(
+        "--location",
+        default=None,
+        metavar="CC",
+        help="Parallel only: ISO 3166-1 alpha-2 country code for geo-targeted "
+        "results, e.g. 'us', 'pl', 'gb'",
+    )
+
+
+def search_option_values(args) -> dict:
+    """Turn a wrapper's parsed args into the search-option kwargs.
+
+    Resolves ``--news``/``--after-date`` into a single ``after_date`` (an
+    explicit ``--after-date`` wins) and maps ``--time-range none`` to ``None``,
+    so the value can be forwarded straight to ``run_provider_search`` /
+    ``run_tool_call``.
+    """
+    after_date = args.after_date
+    if after_date is None and getattr(args, "news", None) is not None:
+        after_date = parallel_search.news_after_date(args.news)
+    time_range = args.time_range
+    if time_range == "none":
+        time_range = None
+    return {
+        "max_results": args.max_results,
+        "time_range": time_range,
+        "topic": args.topic,
+        "mode": args.mode,
+        "after_date": after_date,
+        "live": args.live,
+        "location": args.location,
+    }
+
+
 def run_tool_call(
     prompt: str,
     chat,
@@ -580,25 +830,42 @@ def run_tool_call(
     web_provider: str = DEFAULT_WEB_PROVIDER,
     approach: str = "requests",
     max_results: int | None = None,
+    time_range: str | None = DEFAULT_TIME_RANGE,
+    topic: str | None = None,
+    mode: str | None = None,
+    after_date: str | None = None,
+    live: bool = False,
+    location: str | None = None,
+    max_searches: int = 1,
 ) -> str:
-    """Let ``name`` drive a single provider search itself, then answer.
+    """Let ``name`` drive up to ``max_searches`` provider searches, then answer.
 
     Prints the ``LLM-driven`` banner and the wrapper's "Asking ..."/"--- ...
-    answer ---" lines around the shared one-search driver
-    (``answer_with_tool_call``), which prints the per-search banner, sources and
-    usage. ``name``/``model`` only shape the console output ("DeepSeek",
-    "deepseek-flash").
+    answer ---" lines around the shared driver (``answer_with_tool_call``), which
+    prints the per-search banner, sources and usage. ``name``/``model`` only
+    shape the console output ("DeepSeek", "deepseek-flash"). The remaining knobs
+    are forwarded to ``answer_with_tool_call``.
     """
     search_format.print_banner(
         f"Approach: {approach}-tool-call ({web_provider} {approach}, LLM-driven)"
     )
-    print(f"\nAsking {name} ({model}) with a web_search tool...")
+    print(
+        f"\nAsking {name} ({model}) with a web_search tool "
+        f"(up to {max(1, max_searches)} search(es))..."
+    )
     answer = answer_with_tool_call(
         prompt,
         chat,
         web_provider=web_provider,
         approach=approach,
         max_results=max_results,
+        time_range=time_range,
+        topic=topic,
+        mode=mode,
+        after_date=after_date,
+        live=live,
+        location=location,
+        max_searches=max_searches,
     )
     print(f"\n--- {name} answer ---")
     print(answer)

@@ -55,6 +55,12 @@ Usage::
     python tools/deepseek.py --tool-call --prompt "Who won Euro 2024?"
     python tools/deepseek.py --tool-call --web-provider parallel --approach sdk-chat
 
+    # Recency/scope: widen or disable the search window, and let the model run
+    # more than one search before it must answer (--max-searches):
+    python tools/deepseek.py --web-provider tavily --time-range month
+    python tools/deepseek.py --web-provider parallel --news 3 --live
+    python tools/deepseek.py --tool-call --web-provider tavily --max-searches 3
+
     # Raw provider results only, without DeepSeek:
     python tools/tavily_search.py --approach sdk
     python tools/parallel_search.py --approach sdk
@@ -158,20 +164,22 @@ def _run_grounded_approach(
     prompt: str,
     web_provider: str,
     search_approach: str,
-    max_results: int | None,
     queries,
+    **search_options,
 ) -> None:
     """Search with one provider implementation, then ask DeepSeek to answer.
 
     The search-first mode: ``web_search.run_provider_search`` prints the banner,
-    sources and usage, then the results ground the answer.
+    sources and usage, then the results ground the answer. ``search_options`` are
+    the recency/scope knobs (``max_results``, ``time_range``, ``topic``,
+    ``mode``, ``after_date``, ``live``, ``location``).
     """
     search_payload = web_search.run_provider_search(
         prompt,
         web_provider=web_provider,
         approach=search_approach,
-        max_results=max_results,
         queries=queries,
+        **search_options,
     )
     print(f"\nAsking DeepSeek ({DEEPSEEK_MODEL})...")
     answer = deepseek_answer_requests(prompt, search_payload, web_provider)
@@ -183,9 +191,10 @@ def _run_tool_call_approach(
     prompt: str,
     web_provider: str,
     search_approach: str,
-    max_results: int | None,
+    max_searches: int,
+    **search_options,
 ) -> None:
-    """Let DeepSeek drive a single provider search itself, then answer.
+    """Let DeepSeek drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
     (``web_search.run_tool_call``), which reuses ``_post_chat`` and prints the
@@ -198,16 +207,18 @@ def _run_tool_call_approach(
         DEEPSEEK_MODEL,
         web_provider=web_provider,
         approach=search_approach,
-        max_results=max_results,
+        max_searches=max_searches,
+        **search_options,
     )
 
 
 def approach_requests_chat(
     prompt: str,
     web_provider: str = DEFAULT_WEB_PROVIDER,
-    max_results: int | None = None,
     queries=None,
     tool_call: bool = False,
+    max_searches: int = 1,
+    **search_options,
 ) -> None:
     """Provider via ``requests``, then a grounded DeepSeek answer.
 
@@ -215,19 +226,22 @@ def approach_requests_chat(
     ``requests``-based provider search itself.
     """
     if tool_call:
-        _run_tool_call_approach(prompt, web_provider, "requests", max_results)
+        _run_tool_call_approach(
+            prompt, web_provider, "requests", max_searches, **search_options
+        )
     else:
         _run_grounded_approach(
-            prompt, web_provider, "requests", max_results, queries
+            prompt, web_provider, "requests", queries, **search_options
         )
 
 
 def approach_sdk_chat(
     prompt: str,
     web_provider: str = DEFAULT_WEB_PROVIDER,
-    max_results: int | None = None,
     queries=None,
     tool_call: bool = False,
+    max_searches: int = 1,
+    **search_options,
 ) -> None:
     """Provider via its SDK, then a grounded DeepSeek answer.
 
@@ -235,9 +249,13 @@ def approach_sdk_chat(
     SDK-based provider search itself.
     """
     if tool_call:
-        _run_tool_call_approach(prompt, web_provider, "sdk", max_results)
+        _run_tool_call_approach(
+            prompt, web_provider, "sdk", max_searches, **search_options
+        )
     else:
-        _run_grounded_approach(prompt, web_provider, "sdk", max_results, queries)
+        _run_grounded_approach(
+            prompt, web_provider, "sdk", queries, **search_options
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -269,13 +287,6 @@ def parse_arguments() -> argparse.Namespace:
         help="Which implementation to exercise (default: %(default)s)",
     )
     parser.add_argument(
-        "--max-results",
-        type=int,
-        default=None,
-        help="Results to request; defaults to 5 (tavily), 10 (parallel) "
-        "or 5 (glm)",
-    )
-    parser.add_argument(
         "--queries",
         default=None,
         help="Comma-separated keyword queries, used by the parallel provider "
@@ -288,6 +299,14 @@ def parse_arguments() -> argparse.Namespace:
         "the prompt goes straight to the model, which decides what to search "
         "(default: search first, then ground the answer)",
     )
+    parser.add_argument(
+        "--max-searches",
+        type=int,
+        default=1,
+        help="With --tool-call, how many provider searches the model may run "
+        "before it must answer (default: %(default)s)",
+    )
+    web_search.add_search_option_arguments(parser)
     return parser.parse_args()
 
 
@@ -299,9 +318,10 @@ def main() -> int:
     }
     options = {
         "web_provider": args.web_provider,
-        "max_results": args.max_results,
         "queries": args.queries,
         "tool_call": args.tool_call,
+        "max_searches": args.max_searches,
+        **web_search.search_option_values(args),
     }
 
     approaches[args.approach](args.prompt, **options)

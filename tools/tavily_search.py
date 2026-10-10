@@ -94,39 +94,44 @@ def print_sources(search_payload: dict) -> None:
 # --------------------------------------------------------------------------- #
 # Tavily search (requests + SDK)
 # --------------------------------------------------------------------------- #
-def tavily_search_requests(query: str, max_results: int = 5) -> dict:
+def tavily_search_requests(
+    query: str,
+    max_results: int = 5,
+    time_range: str | None = "week",
+    topic: str | None = "news",
+) -> dict:
     """Search the web with Tavily using a raw ``requests`` POST.
 
     Tavily's REST API is ``POST https://api.tavily.com/search`` with a Bearer
     token in the ``Authorization`` header and a JSON body. ``include_answer``
     asks Tavily to return a short LLM-generated answer alongside the raw
     results, which we pass through to the LLM for synthesis.
+
+    ``time_range`` (``day``/``week``/``month``/``year``) filters by publication
+    date and ``topic`` selects ``general``/``news``/``finance``; either may be
+    ``None`` to leave the field out and use Tavily's own default. The defaults
+    here (``week``/``news``) preserve the standalone CLI's historical behaviour;
+    the shared ``tools/web_search.py`` path passes its own values instead.
     """
     if not TAVILY_API_KEY:
         raise RuntimeError("TAVILY_API_KEY is not set. Add it to .env first.")
 
+    body = {
+        "query": query,
+        "search_depth": "basic",
+        "max_results": max_results,
+        "include_answer": True,
+        "include_published_date": True,
+    }
+    if time_range:
+        body["time_range"] = time_range
+    if topic:
+        body["topic"] = topic
+
     response = requests.post(
         TAVILY_SEARCH_URL,
         headers={"Authorization": f"Bearer {TAVILY_API_KEY}"},
-        json={
-            "query": query,
-            "search_depth": "basic",
-            "max_results": max_results,
-            "time_range": "week",
-            "include_answer": True,
-            "include_published_date": True,
-            "topic": "news",  # or "general" (default) or "finance"
-            # Use this only per concrete prompt. Maybe the best domain can be retrived from previous results ?
-            # "include_domains": [
-            #     "federalreserve.gov"
-            # ],
-            # "include_domains_mode": "prefer", # or restrict
-
-            # "start_date": "2026-09-14",
-            # "end_date": "2026-09-21",
-            # Not all pages provides date, so this may filter relevant results
-            # "filter_by_published_date": True,
-        },
+        json=body,
         timeout=60,
     )
     if not response.ok:
@@ -136,43 +141,92 @@ def tavily_search_requests(query: str, max_results: int = 5) -> dict:
     return response.json()
 
 
-def tavily_search_sdk(query: str, max_results: int = 5) -> dict:
-    """Search the web with Tavily using the ``tavily-python`` SDK."""
+def tavily_search_sdk(
+    query: str,
+    max_results: int = 5,
+    time_range: str | None = "week",
+    topic: str | None = None,
+) -> dict:
+    """Search the web with Tavily using the ``tavily-python`` SDK.
+
+    Mirrors ``tavily_search_requests``; ``time_range`` and ``topic`` may be
+    ``None`` to use Tavily's defaults. The SDK path historically left ``topic``
+    unset (Tavily's ``general``), so its default stays ``None``.
+    """
     client = _get_tavily_client()
     # TavilyClient.search() returns a plain dict with "results"/"answer" keys.
-    return client.search(
-        query=query,
-        search_depth="basic",  #or "advanced" +1 credit for search
-        max_results=max_results,
-        include_answer=True,
-        time_range="week", #or "day"
-        include_published_date=True,
-    )
+    kwargs = {
+        "query": query,
+        "search_depth": "basic",  #or "advanced" +1 credit for search
+        "max_results": max_results,
+        "include_answer": True,
+        "include_published_date": True,
+    }
+    if time_range:
+        kwargs["time_range"] = time_range
+    if topic:
+        kwargs["topic"] = topic
+    return client.search(**kwargs)
 
 
-def search(query: str, approach: str = "requests", max_results: int = 5) -> dict:
-    """Dispatch to the ``"requests"`` or ``"sdk"`` Tavily implementation."""
+def search(
+    query: str,
+    approach: str = "requests",
+    max_results: int = 5,
+    time_range: str | None = "week",
+    topic: str | None = None,
+) -> dict:
+    """Dispatch to the ``"requests"`` or ``"sdk"`` Tavily implementation.
+
+    An explicit ``topic`` is forwarded as-is; when it is ``None`` the requests
+    path keeps its historical ``news`` default while the SDK path stays on
+    Tavily's ``general`` default.
+    """
     if approach == "requests":
-        return tavily_search_requests(query, max_results=max_results)
+        return tavily_search_requests(
+            query,
+            max_results=max_results,
+            time_range=time_range,
+            topic="news" if topic is None else topic,
+        )
     if approach == "sdk":
-        return tavily_search_sdk(query, max_results=max_results)
+        return tavily_search_sdk(
+            query, max_results=max_results, time_range=time_range, topic=topic
+        )
     raise ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")
 
 
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
-def run_search(query: str, approach: str = "requests", max_results: int = 5) -> None:
+def run_search(
+    query: str,
+    approach: str = "requests",
+    max_results: int = 5,
+    time_range: str | None = "week",
+    topic: str | None = None,
+) -> None:
     """Search Tavily and print the raw results (no LLM step)."""
     search_format.print_banner(
         f"Approach: {approach}-search (Tavily {approach}, raw results)"
     )
 
     print(f"\nSearching Tavily ({approach}) for:\n {query!r}")
-    search_payload = search(query, approach=approach, max_results=max_results)
+    print(f"Time range: {time_range!r}, topic: {topic!r}")
+    search_payload = search(
+        query,
+        approach=approach,
+        max_results=max_results,
+        time_range=time_range,
+        topic=topic,
+    )
     print_tavily_summary(search_payload)
     print("\n--- Sources ---")
     print_sources(search_payload)
+
+
+# Filters accepted by ``--time-range``; ``none`` leaves Tavily's field unset.
+TIME_RANGE_CHOICES = ("none", "day", "week", "month", "year")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -196,13 +250,34 @@ def parse_arguments() -> argparse.Namespace:
         default=5,
         help="Maximum number of results to request (default: %(default)s)",
     )
+    parser.add_argument(
+        "--time-range",
+        choices=list(TIME_RANGE_CHOICES),
+        default="week",
+        help="Only pages published within this window; 'none' disables the "
+        "filter (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--topic",
+        choices=["general", "news", "finance"],
+        default=None,
+        help="Tavily topic; requests defaults to 'news', sdk to 'general' "
+        "(default: %(default)s)",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_arguments()
+    time_range = None if args.time_range == "none" else args.time_range
     print()
-    run_search(args.prompt, approach=args.approach, max_results=args.max_results)
+    run_search(
+        args.prompt,
+        approach=args.approach,
+        max_results=args.max_results,
+        time_range=time_range,
+        topic=args.topic,
+    )
     return 0
 
 

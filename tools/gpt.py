@@ -420,18 +420,22 @@ def approach_none_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 # External grounding: Tavily / Parallel / GLM results passed to the model
 # --------------------------------------------------------------------------- #
-def _grounded_requests(prompt: str, web_provider: str) -> None:
+def _grounded_requests(prompt: str, web_provider: str, **search_options) -> None:
     """Search ``web_provider`` (requests), then a grounded OpenAI answer."""
-    messages = web_search.grounded_messages(prompt, web_provider, "requests")
+    messages = web_search.grounded_messages(
+        prompt, web_provider, "requests", **search_options
+    )
     print(f"\nAsking OpenAI ({OPENAI_MODEL})...")
     data = openai_response_requests(messages)
     print("\n--- OpenAI answer ---")
     print(_extract_response_text(data))
 
 
-def _grounded_sdk(prompt: str, web_provider: str) -> None:
+def _grounded_sdk(prompt: str, web_provider: str, **search_options) -> None:
     """Search ``web_provider`` (SDK), then answer grounded via the OpenAI SDK."""
-    messages = web_search.grounded_messages(prompt, web_provider, "sdk")
+    messages = web_search.grounded_messages(
+        prompt, web_provider, "sdk", **search_options
+    )
     print(f"\nAsking OpenAI ({OPENAI_MODEL}) via SDK...")
     data = openai_response_sdk(messages)
     print("\n--- OpenAI answer ---")
@@ -452,9 +456,13 @@ def _require_external_provider(web_provider: str) -> None:
 
 
 def _run_tool_call_approach(
-    prompt: str, web_provider: str, search_approach: str
+    prompt: str,
+    web_provider: str,
+    search_approach: str,
+    max_searches: int,
+    **search_options,
 ) -> None:
-    """Let OpenAI drive a single provider search itself, then answer.
+    """Let OpenAI drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
     (``web_search.run_tool_call``), backed by the external provider. The ``chat``
@@ -468,6 +476,8 @@ def _run_tool_call_approach(
         OPENAI_MODEL,
         web_provider=web_provider,
         approach=search_approach,
+        max_searches=max_searches,
+        **search_options,
     )
 
 
@@ -478,11 +488,15 @@ def approach_requests_chat(
     prompt: str,
     web_provider: str = DEFAULT_WEB_PROVIDER,
     tool_call: bool = False,
+    max_searches: int = 1,
+    **search_options,
 ) -> None:
     """OpenAI via raw HTTP: native, ungrounded, grounded, or model-driven."""
     if tool_call:
         _require_external_provider(web_provider)
-        _run_tool_call_approach(prompt, web_provider, "requests")
+        _run_tool_call_approach(
+            prompt, web_provider, "requests", max_searches, **search_options
+        )
     elif web_provider == "native":
         search_format.print_banner(
             "Approach: requests-chat (Responses API + native web_search tool)"
@@ -494,18 +508,22 @@ def approach_requests_chat(
         )
         approach_none_requests(prompt)
     else:
-        _grounded_requests(prompt, web_provider)
+        _grounded_requests(prompt, web_provider, **search_options)
 
 
 def approach_sdk_chat(
     prompt: str,
     web_provider: str = DEFAULT_WEB_PROVIDER,
     tool_call: bool = False,
+    max_searches: int = 1,
+    **search_options,
 ) -> None:
     """OpenAI via the SDK: native, ungrounded, grounded, or model-driven."""
     if tool_call:
         _require_external_provider(web_provider)
-        _run_tool_call_approach(prompt, web_provider, "sdk")
+        _run_tool_call_approach(
+            prompt, web_provider, "sdk", max_searches, **search_options
+        )
     elif web_provider == "native":
         search_format.print_banner(
             "Approach: sdk-chat (OpenAI SDK responses.create + native web_search)"
@@ -517,7 +535,7 @@ def approach_sdk_chat(
         )
         approach_none_sdk(prompt)
     else:
-        _grounded_sdk(prompt, web_provider)
+        _grounded_sdk(prompt, web_provider, **search_options)
 
 # --------------------------------------------------------------------------- #
 # CLI
