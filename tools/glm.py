@@ -88,12 +88,14 @@ try:  # ``python tools/glm.py``
     import glm_search
     import llm_chat
     import search_format
+    import tool_call
     import web_search
 except ImportError:  # ``import tools.glm``
     from tools import common
     from tools import glm_search
     from tools import llm_chat
     from tools import search_format
+    from tools import tool_call
     from tools import web_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -191,7 +193,7 @@ def zai_chat_sdk(
 def _adjust_tool_call(message) -> dict:
     """Normalise an SDK chat message to the dict the shared tool-call driver reads.
 
-    ``web_search.answer_with_tool_call`` expects a plain ``message`` mapping, so
+    ``tool_call.answer_with_tool_call`` expects a plain ``message`` mapping, so
     the typed Z.ai SDK message is flattened here (``glm_search._field`` reads
     plain dicts and typed objects alike). ``tool_calls`` is omitted when empty so
     the message can be sent straight back to the SDK on the next turn.
@@ -221,7 +223,7 @@ def _adjust_tool_call(message) -> dict:
 def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
     """One Z.ai chat turn via HTTP; returns the assistant ``message`` dict.
 
-    The ``chat`` callable passed to ``web_search.answer_with_tool_call`` in
+    The ``chat`` callable passed to ``tool_call.answer_with_tool_call`` in
     ``--tool-call`` mode (``--approach requests-chat``).
     """
     return llm_chat.chat_turn(
@@ -312,7 +314,7 @@ def _grounded_sdk(prompt: str, web_provider: str, **search_options) -> None:
 # --------------------------------------------------------------------------- #
 def _require_external_provider(web_provider: str) -> None:
     """Reject ``--tool-call`` with a provider that cannot back the function."""
-    web_search.require_external_provider(
+    tool_call.require_external_provider(
         web_provider,
         (DEFAULT_WEB_PROVIDER,),
         "--tool-call needs an external --web-provider (tavily, parallel); "
@@ -330,11 +332,11 @@ def _run_tool_call_approach(
     """Let Z.ai drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
-    (``web_search.run_tool_call``), backed by the external provider. The ``chat``
+    (``tool_call.run_tool_call``), backed by the external provider. The ``chat``
     callable is Z.ai's own HTTP/SDK chat, matching ``--approach``.
     """
     chat = _chat_requests if search_approach == "requests" else _chat_sdk
-    web_search.run_tool_call(
+    tool_call.run_tool_call(
         prompt,
         chat,
         "Z.ai",

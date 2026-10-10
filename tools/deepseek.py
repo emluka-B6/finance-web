@@ -81,10 +81,12 @@ from dotenv import load_dotenv
 try:  # ``python tools/deepseek.py``
     import common
     import llm_chat
+    import tool_call
     import web_search
 except ImportError:  # ``import tools.deepseek``
     from tools import common
     from tools import llm_chat
+    from tools import tool_call
     from tools import web_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -140,7 +142,7 @@ def deepseek_answer_requests(
 def _post_chat(messages: list, tools=None, tool_choice=None) -> dict:
     """POST one chat turn to DeepSeek and return the assistant ``message``.
 
-    Passed as the ``chat`` callable to ``web_search.answer_with_tool_call`` in
+    Passed as the ``chat`` callable to ``tool_call.answer_with_tool_call`` in
     ``--tool-call`` mode. Omitting ``tools`` produces a plain chat turn, which is
     how the final answer is requested after the single search is returned.
     """
@@ -197,10 +199,10 @@ def _run_tool_call_approach(
     """Let DeepSeek drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
-    (``web_search.run_tool_call``), which reuses ``_post_chat`` and prints the
+    (``tool_call.run_tool_call``), which reuses ``_post_chat`` and prints the
     per-search banner, sources and usage.
     """
-    web_search.run_tool_call(
+    tool_call.run_tool_call(
         prompt,
         _post_chat,
         "DeepSeek",

@@ -40,9 +40,11 @@ from dotenv import load_dotenv
 # fallback below.
 try:  # ``python tools/tavily_search.py``
     import common
+    import providers
     import search_format
 except ImportError:  # ``import tools.tavily_search``
     from tools import common
+    from tools import providers
     from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -66,29 +68,48 @@ def _get_tavily_client():
     )
 
 
+def normalise_time_range(time_range):
+    """Map a shared ``--time-range`` window to Tavily's literal, or ``None``.
+
+    Tavily accepts the ``day``/``week``/``month``/``year`` literals directly;
+    the shared ``none`` sentinel means "leave the field out".
+    """
+    if not time_range or time_range == "none":
+        return None
+    return time_range
+
+
 def print_tavily_summary(search_payload: dict, max_chars: int = 600) -> None:
     """Print Tavily's own short LLM-generated answer for the query."""
     print(f"Tavily summary:\n {search_payload.get('answer', '')[:max_chars]}")
 
 
+def to_sources(search_payload: dict) -> list:
+    """Map Tavily results onto the shared title/date/url/text source shape.
+
+    Tavily returns ``content``/``published_date``/``url`` and a relevance
+    ``score``; the score is display-only, so it is added by ``print_sources``
+    rather than included here (the grounded prompts and tool messages read only
+    the canonical four keys).
+    """
+    return [
+        {
+            "title": result.get("title", ""),
+            "date": result.get("published_date"),
+            "url": result.get("url", ""),
+            "text": result.get("content", ""),
+        }
+        for result in search_payload.get("results", [])
+    ]
+
+
 def print_sources(search_payload: dict) -> None:
     """Print each Tavily result as its own separated, numbered source block."""
-    search_format.print_sources(
-        (
-            {
-                "title": result.get("title", ""),
-                "date": result.get("published_date"),
-                "url": result.get("url", ""),
-                "note": (
-                    f"score {result['score']}"
-                    if result.get("score") is not None
-                    else None
-                ),
-                "text": result.get("content", ""),
-            }
-            for result in search_payload.get("results", [])
-        )
-    )
+    sources = to_sources(search_payload)
+    for source, result in zip(sources, search_payload.get("results", [])):
+        if result.get("score") is not None:
+            source["note"] = f"score {result['score']}"
+    search_format.print_sources(sources)
 
 
 # --------------------------------------------------------------------------- #
@@ -194,6 +215,71 @@ def search(
             query, max_results=max_results, time_range=time_range, topic=topic
         )
     raise ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")
+
+
+# --------------------------------------------------------------------------- #
+# Provider (the provider-agnostic interface used by tools/web_search.py)
+# --------------------------------------------------------------------------- #
+class TavilyProvider(providers.WebSearchProvider):
+    """Tavily behind the shared ``WebSearchProvider`` interface.
+
+    Tavily is the only provider that returns an LLM-generated ``answer`` (used
+    both as a console summary and as extra grounding context) and the only one
+    with a relevance ``score``; both are surfaced here.
+    """
+
+    name = "tavily"
+    default_max_results = 5
+
+    def search(
+        self,
+        prompt: str,
+        *,
+        approach: str = "requests",
+        max_results: int | None = None,
+        queries=None,
+        time_range: str | None = None,
+        topic: str | None = None,
+        mode: str | None = None,
+        after_date: str | None = None,
+        live: bool = False,
+        location: str | None = None,
+    ) -> dict:
+        """Search Tavily with the prompt as the plain query (queries ignored)."""
+        return search(
+            prompt,
+            approach=approach,
+            max_results=(
+                max_results if max_results is not None else self.default_max_results
+            ),
+            time_range=normalise_time_range(time_range),
+            topic=topic,
+        )
+
+    def to_sources(self, payload: dict) -> list:
+        return to_sources(payload)
+
+    def summary(self, payload: dict, max_chars: int = 600) -> None:
+        print_tavily_summary(payload, max_chars)
+
+    def describe(
+        self,
+        *,
+        time_range: str | None = None,
+        topic: str | None = None,
+        mode: str | None = None,
+        after_date: str | None = None,
+        live: bool = False,
+    ) -> str:
+        if time_range:
+            return f"Time range: {time_range!r}, topic: {topic!r}"
+        return ""
+
+    def answer_text(self, payload: dict):
+        return payload.get("answer") or None
+
+    def grounded_summary_text(self, payload: dict) -> str:
+        return f"Tavily's own summary: {payload.get('answer', '')}\n\n"
 
 
 # --------------------------------------------------------------------------- #

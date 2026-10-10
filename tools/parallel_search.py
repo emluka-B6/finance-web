@@ -49,9 +49,11 @@ from dotenv import load_dotenv
 # needs the fallback below.
 try:  # ``python tools/parallel_search.py``
     import common
+    import providers
     import search_format
 except ImportError:  # ``import tools.parallel_search``
     from tools import common
+    from tools import providers
     from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -98,6 +100,19 @@ def _get_parallel_client():
 def news_after_date(days: int = DEFAULT_NEWS_DAYS) -> str:
     """RFC 3339 ``YYYY-MM-DD`` date ``days`` back, for latest-news filtering."""
     return (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+
+
+# Shared ``--time-range`` windows mapped to day counts; Parallel has only a
+# lower bound (``source_policy.after_date``), so a window becomes "N days ago".
+TIME_RANGE_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def time_range_after_date(time_range):
+    """Convert a shared recency window into an ``after_date`` (or ``None``)."""
+    days = TIME_RANGE_DAYS.get(time_range or "")
+    if days is None:
+        return None
+    return news_after_date(days)
 
 
 def normalise_queries(search_queries) -> list:
@@ -181,18 +196,24 @@ def excerpt_text(result: dict) -> str:
 
 def print_sources(search_payload: dict, max_content: int = 600) -> None:
     """Print each Parallel result as its own separated, numbered source block."""
-    search_format.print_sources(
-        (
-            {
-                "title": result.get("title", ""),
-                "date": result.get("publish_date"),
-                "url": result.get("url", ""),
-                "text": excerpt_text(result),
-            }
-            for result in search_payload.get("results", [])
-        ),
-        max_chars=max_content,
-    )
+    search_format.print_sources(to_sources(search_payload), max_chars=max_content)
+
+
+def to_sources(search_payload: dict) -> list:
+    """Map Parallel results onto the shared title/date/url/text source shape.
+
+    Parallel returns relevance-ranked ``excerpts`` rather than a single content
+    blob, so ``excerpt_text`` joins them; its date key is ``publish_date``.
+    """
+    return [
+        {
+            "title": result.get("title", ""),
+            "date": result.get("publish_date"),
+            "url": result.get("url", ""),
+            "text": excerpt_text(result),
+        }
+        for result in search_payload.get("results", [])
+    ]
 
 
 def _format_usage_entry(entry) -> str:
@@ -323,6 +344,72 @@ def search(
     if approach == "sdk":
         return parallel_search_sdk(objective, search_queries, **options)
     raise ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")
+
+
+# --------------------------------------------------------------------------- #
+# Provider (the provider-agnostic interface used by tools/web_search.py)
+# --------------------------------------------------------------------------- #
+class ParallelProvider(providers.WebSearchProvider):
+    """Parallel behind the shared ``WebSearchProvider`` interface.
+
+    Parallel is objective-first (the prompt is the ``objective``) and accepts
+    more knobs than the others (``queries``, ``mode``, ``after_date``, ``live``,
+    ``location``); it is also the only provider that reports billed ``usage``.
+    """
+
+    name = "parallel"
+    default_max_results = 10
+
+    def search(
+        self,
+        prompt: str,
+        *,
+        approach: str = "requests",
+        max_results: int | None = None,
+        queries=None,
+        time_range: str | None = None,
+        topic: str | None = None,
+        mode: str | None = None,
+        after_date: str | None = None,
+        live: bool = False,
+        location: str | None = None,
+    ) -> dict:
+        """Search Parallel; ``time_range`` becomes an ``after_date`` lower bound."""
+        return search(
+            prompt,
+            search_queries=normalise_queries(queries) or [prompt],
+            approach=approach,
+            mode=mode or DEFAULT_MODE,
+            max_results=(
+                max_results if max_results is not None else self.default_max_results
+            ),
+            after_date=after_date or time_range_after_date(time_range),
+            location=location,
+            live=live,
+        )
+
+    def to_sources(self, payload: dict) -> list:
+        return to_sources(payload)
+
+    def usage(self, payload: dict) -> None:
+        print_usage(payload)
+
+    def describe(
+        self,
+        *,
+        time_range: str | None = None,
+        topic: str | None = None,
+        mode: str | None = None,
+        after_date: str | None = None,
+        live: bool = False,
+    ) -> str:
+        return (
+            f"Parallel mode: {mode or DEFAULT_MODE}, "
+            f"time_range: {time_range!r}, "
+            f"after_date: {after_date or time_range_after_date(time_range)!r}, "
+            f"live: {live}"
+        )
+
 
 # --------------------------------------------------------------------------- #
 # CLI

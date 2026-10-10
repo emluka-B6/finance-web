@@ -1,0 +1,145 @@
+"""Tests for ``tools/web_search.py`` and the provider classes.
+
+These cover the pure/formatting surface that the refactor moved around: the
+provider registry, result normalisation (now delegated to each provider's
+``to_sources``), the recency-window helpers and the grounded-message builder.
+No network, no keys.
+"""
+
+import pytest
+
+from tools import parallel_search, web_search
+
+
+TAVILY_PAYLOAD = {
+    "answer": "A short answer.",
+    "results": [
+        {
+            "title": "T",
+            "url": "https://t.example",
+            "published_date": "2024-01-02",
+            "content": "body",
+            "score": 0.91,
+        }
+    ],
+}
+
+PARALLEL_PAYLOAD = {
+    "results": [
+        {
+            "title": "P",
+            "url": "https://p.example",
+            "publish_date": "2023-05-06",
+            "excerpts": ["first part", "second\npart"],
+        }
+    ]
+}
+
+GLM_PAYLOAD = {
+    "search_result": [
+        {
+            "title": "G",
+            "link": "https://g.example",
+            "publish_date": "2022-03-04",
+            "content": "zai body",
+            "media": "Z.ai",
+        }
+    ]
+}
+
+
+# --------------------------------------------------------------------------- #
+# Registry
+# --------------------------------------------------------------------------- #
+def test_provider_registry():
+    assert web_search.WEB_PROVIDERS == ("tavily", "parallel", "glm")
+    assert web_search.DEFAULT_WEB_PROVIDER == "tavily"
+    assert web_search.PROVIDER_DEFAULT_MAX_RESULTS == {
+        "tavily": 5,
+        "parallel": 10,
+        "glm": 5,
+    }
+    for name in web_search.WEB_PROVIDERS:
+        assert web_search.get_provider(name).name == name
+
+
+def test_unknown_provider_raises():
+    with pytest.raises(ValueError):
+        web_search.get_provider("bogus")
+
+
+# --------------------------------------------------------------------------- #
+# Result normalisation (delegated to each provider's to_sources)
+# --------------------------------------------------------------------------- #
+def test_normalise_results_tavily():
+    assert web_search.normalise_results(TAVILY_PAYLOAD, "tavily") == [
+        {"title": "T", "date": "2024-01-02", "url": "https://t.example", "text": "body"}
+    ]
+
+
+def test_normalise_results_parallel_joins_excerpts():
+    assert web_search.normalise_results(PARALLEL_PAYLOAD, "parallel") == [
+        {
+            "title": "P",
+            "date": "2023-05-06",
+            "url": "https://p.example",
+            "text": "first part ... second part",
+        }
+    ]
+
+
+def test_normalise_results_glm_reads_link_key():
+    assert web_search.normalise_results(GLM_PAYLOAD, "glm") == [
+        {
+            "title": "G",
+            "date": "2022-03-04",
+            "url": "https://g.example",
+            "text": "zai body",
+        }
+    ]
+
+
+def test_normalise_queries():
+    assert web_search.normalise_queries("a, b , c") == ["a", "b", "c"]
+    assert web_search.normalise_queries(["x", "y"]) == ["x", "y"]
+    assert web_search.normalise_queries(None) == []
+
+
+# --------------------------------------------------------------------------- #
+# Recency helpers (moved to the providers, re-exported by web_search)
+# --------------------------------------------------------------------------- #
+def test_normalise_time_range():
+    assert web_search.normalise_time_range("none") is None
+    assert web_search.normalise_time_range(None) is None
+    assert web_search.normalise_time_range("week") == "week"
+
+
+def test_time_range_after_date():
+    assert web_search.time_range_after_date("day") == parallel_search.news_after_date(1)
+    assert web_search.time_range_after_date("none") is None
+    assert web_search.time_range_after_date(None) is None
+
+
+# --------------------------------------------------------------------------- #
+# Grounded messages
+# --------------------------------------------------------------------------- #
+def test_build_grounded_messages_tavily_includes_summary():
+    system, user = web_search.build_grounded_messages("Q?", TAVILY_PAYLOAD, "tavily")
+    assert "ONLY the web search results" in system
+    assert "Question: Q?" in user
+    assert "Tavily's own summary: A short answer." in user
+    assert "https://t.example" in user
+
+
+def test_build_grounded_messages_parallel_has_no_summary():
+    _, user = web_search.build_grounded_messages("Q?", PARALLEL_PAYLOAD, "parallel")
+    assert "own summary" not in user
+    assert "https://p.example" in user
+
+
+def test_grounded_summary_text_is_provider_specific():
+    assert "Tavily's own summary" in web_search.get_provider("tavily").grounded_summary_text(
+        TAVILY_PAYLOAD
+    )
+    assert web_search.get_provider("parallel").grounded_summary_text(PARALLEL_PAYLOAD) == ""
+    assert web_search.get_provider("glm").grounded_summary_text(GLM_PAYLOAD) == ""

@@ -103,11 +103,13 @@ try:  # ``python tools/gpt.py``
     import common
     import llm_chat
     import search_format
+    import tool_call
     import web_search
 except ImportError:  # ``import tools.gpt``
     from tools import common
     from tools import llm_chat
     from tools import search_format
+    from tools import tool_call
     from tools import web_search
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -336,7 +338,7 @@ def openai_chat_plain_sdk(prompt: str) -> str | None:
 def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
     """One Chat Completions turn via HTTP; returns the assistant ``message``.
 
-    The ``chat`` callable passed to ``web_search.answer_with_tool_call`` in
+    The ``chat`` callable passed to ``tool_call.answer_with_tool_call`` in
     ``--tool-call`` mode. Chat Completions uses the standard
     ``tools``/``tool_calls``/``role: tool`` shape the shared driver expects, so
     it works here exactly as it does for ``tools/deepseek.py`` and
@@ -447,7 +449,7 @@ def _grounded_sdk(prompt: str, web_provider: str, **search_options) -> None:
 # --------------------------------------------------------------------------- #
 def _require_external_provider(web_provider: str) -> None:
     """Reject ``--tool-call`` with a provider that cannot back the function."""
-    web_search.require_external_provider(
+    tool_call.require_external_provider(
         web_provider,
         ("native", "none"),
         "--tool-call needs an external --web-provider (tavily, parallel, "
@@ -465,11 +467,11 @@ def _run_tool_call_approach(
     """Let OpenAI drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
-    (``web_search.run_tool_call``), backed by the external provider. The ``chat``
+    (``tool_call.run_tool_call``), backed by the external provider. The ``chat``
     callable is OpenAI Chat Completions (HTTP or SDK), matching ``--approach``.
     """
     chat = _chat_requests if search_approach == "requests" else _chat_sdk
-    web_search.run_tool_call(
+    tool_call.run_tool_call(
         prompt,
         chat,
         "OpenAI",

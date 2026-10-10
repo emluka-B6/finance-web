@@ -45,9 +45,11 @@ from dotenv import load_dotenv
 # ``tools.glm_search`` needs the fallback below.
 try:  # ``python tools/glm_search.py``
     import common
+    import providers
     import search_format
 except ImportError:  # ``import tools.glm_search``
     from tools import common
+    from tools import providers
     from tools import search_format
 
 # Load .env into os.environ before reading keys, mirroring server/app.py.
@@ -175,6 +177,19 @@ def print_chat_sources(chat_payload: dict) -> None:
     search_format.print_sources(_result_sources(chat_search_results(chat_payload)))
 
 
+def to_sources(search_payload: dict) -> list:
+    """Map Z.ai results onto the shared title/date/url/text source shape.
+
+    Reuses ``_result_source`` (which already reads ``link``/``publish_date`` and
+    tolerates typed SDK results); the display-only ``note`` (``media``) field is
+    dropped so the canonical four keys match the other providers.
+    """
+    return [
+        {key: value for key, value in source.items() if key != "note"}
+        for source in _result_sources(search_results(search_payload))
+    ]
+
+
 # --------------------------------------------------------------------------- #
 # Z.ai search (requests + SDK)
 # --------------------------------------------------------------------------- #
@@ -239,6 +254,47 @@ def search(
     if approach == "sdk":
         return zai_web_search_api_sdk(query, max_results=max_results)
     raise ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")
+
+
+# --------------------------------------------------------------------------- #
+# Provider (the provider-agnostic interface used by tools/web_search.py)
+# --------------------------------------------------------------------------- #
+class GlmProvider(providers.WebSearchProvider):
+    """Z.ai's standalone Web Search API behind the shared provider interface.
+
+    Z.ai returns only raw results (no answer, no usage) and its standalone API
+    has no recency control, so the recency/scope knobs are ignored here and the
+    default no-op hooks cover the console/summary behaviour.
+    """
+
+    name = "glm"
+    default_max_results = DEFAULT_MAX_RESULTS
+
+    def search(
+        self,
+        prompt: str,
+        *,
+        approach: str = "requests",
+        max_results: int | None = None,
+        queries=None,
+        time_range: str | None = None,
+        topic: str | None = None,
+        mode: str | None = None,
+        after_date: str | None = None,
+        live: bool = False,
+        location: str | None = None,
+    ) -> dict:
+        """Search Z.ai's standalone API; only the query and cap apply."""
+        return search(
+            prompt,
+            approach=approach,
+            max_results=(
+                max_results if max_results is not None else self.default_max_results
+            ),
+        )
+
+    def to_sources(self, payload: dict) -> list:
+        return to_sources(payload)
 
 
 # --------------------------------------------------------------------------- #
