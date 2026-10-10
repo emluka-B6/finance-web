@@ -17,6 +17,11 @@ wrappers share, so there is one implementation of each step:
 * ``run_provider_search`` -- search, print the results, and return the payload.
 * ``answer_with_tool_call`` -- let an OpenAI-compatible chat drive a single
   provider search itself via a ``web_search`` tool call (``--tool-call``).
+* ``dsml_tool_calls``     -- recover a tool call DeepSeek's thinking mode emitted
+  as DSML text in ``content`` (``deepseek-v4-pro``) instead of in the structured
+  ``tool_calls`` field, so the search still runs.
+* ``log_dsml_tool_calls`` -- report such a DSML encounter on the console, so a
+  fallback that keeps the single-search guarantee is visible rather than silent.
 * ``grounded_messages``   -- search and return the system/user messages that
   ground the answer (shared by the GLM/GPT wrappers).
 * ``run_tool_call``       -- print the wrapper's banner/answer lines around
@@ -36,6 +41,7 @@ SDK (see the notes in those modules).
 """
 
 import json
+import re
 
 # Provider search lives in its own module so it can be reused, and run on its
 # own, without this wrapper. This module is a library (no CLI of its own), but
@@ -364,6 +370,114 @@ def tool_search_result(
     return json.dumps(payload, ensure_ascii=False)
 
 
+# --------------------------------------------------------------------------- #
+# DeepSeek DSML tool calls (thinking-mode fallback)
+# --------------------------------------------------------------------------- #
+# DeepSeek's thinking-mode models (e.g. ``deepseek-v4-pro``) occasionally render
+# a tool call as plain text in ``message.content`` instead of filling in the
+# structured ``message.tool_calls`` the OpenAI schema defines. The text uses
+# DeepSeek's own DSML markup -- one ``invoke`` element per call, each carrying
+# ``parameter`` children -- with every tag introduced by a token built from the
+# fullwidth vertical bar (U+FF5C). This mirrors the reference encoder shipped
+# with the model (``encoding/encoding_dsv32.py`` in the DeepSeek-V3.2 repo), so a
+# call that arrives as text is recovered here rather than let through raw as the
+# answer. Tag names vary slightly across model versions (``function_calls`` vs
+# ``tool_calls``), so both wrappers are accepted and angle brackets are optional.
+DSML_TOKEN = "\uff5cDSML\uff5c"
+
+# Any run of fullwidth (or ASCII) bars around ``DSML`` is collapsed to one token
+# first, so ``｜｜DSML｜｜`` and ``|<->``-style variants parse identically.
+_DSML_MARKER_RE = re.compile(r"[|\uff5c]+DSML[|\uff5c]+", re.IGNORECASE)
+_DSML_INVOKE_RE = re.compile(
+    r"<?\s*" + re.escape(DSML_TOKEN) + r"\s*invoke\s+name=\"(?P<name>[^\"]+)\"\s*>?"
+    r"(?P<body>.*?)"
+    r"<?\s*/\s*" + re.escape(DSML_TOKEN) + r"\s*invoke\s*>?",
+    re.DOTALL,
+)
+_DSML_PARAMETER_RE = re.compile(
+    r"<?\s*" + re.escape(DSML_TOKEN)
+    + r"\s*parameter\s+name=\"(?P<name>[^\"]+)\"\s+"
+    r"string=\"(?P<string>true|false)\"\s*>?"
+    r"(?P<value>.*?)"
+    r"<?\s*/\s*" + re.escape(DSML_TOKEN) + r"\s*parameter\s*>?",
+    re.DOTALL,
+)
+_DSML_WRAPPER_RE = re.compile(
+    r"<?\s*/?\s*" + re.escape(DSML_TOKEN)
+    + r"\s*(?:function_calls|tool_calls)\s*>?"
+)
+
+
+def _canonicalise_dsml(text: str) -> str:
+    """Collapse any run of bars around ``DSML`` onto the single DSML token."""
+    return _DSML_MARKER_RE.sub(DSML_TOKEN, text)
+
+
+def _dsml_parameter_value(value: str, is_string: str):
+    """Decode one ``parameter`` body: raw text when ``string="true"``, else JSON."""
+    value = value.strip()
+    if is_string == "true":
+        return value
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return value
+
+
+def dsml_tool_calls(content: str) -> tuple:
+    """Recover tool calls DeepSeek emitted as DSML text in ``content``.
+
+    Returns ``(tool_calls, cleaned_content)``. ``tool_calls`` is empty when the
+    text carries no DSML call, in which case ``cleaned_content`` is ``content``
+    unchanged; otherwise the calls are in the OpenAI ``tool_calls`` shape (so the
+    rest of the driver needs no special casing) and ``cleaned_content`` has the
+    markup stripped. Bounded and side-effect free, so it is safe to call on any
+    assistant ``content``.
+    """
+    text = _canonicalise_dsml(content or "")
+    calls = []
+    for match in _DSML_INVOKE_RE.finditer(text):
+        arguments = {
+            param.group("name"): _dsml_parameter_value(
+                param.group("value"), param.group("string")
+            )
+            for param in _DSML_PARAMETER_RE.finditer(match.group("body"))
+        }
+        calls.append(
+            {
+                "id": f"dsml_call_{len(calls)}",
+                "type": "function",
+                "function": {
+                    "name": match.group("name"),
+                    "arguments": json.dumps(arguments, ensure_ascii=False),
+                },
+            }
+        )
+    if not calls:
+        return [], content or ""
+    cleaned = _DSML_INVOKE_RE.sub("", text)
+    cleaned = _DSML_WRAPPER_RE.sub("", cleaned)
+    cleaned = _DSML_MARKER_RE.sub("", cleaned)
+    return calls, cleaned.strip()
+
+
+def log_dsml_tool_calls(tool_calls: list, where: str, executed: bool) -> None:
+    """Print a console note that DeepSeek returned tool calls as DSML text.
+
+    ``where`` names the turn the markup appeared on, and ``executed`` says whether
+    the recovered call was run (``True``) or only stripped because the one-search
+    budget was already spent (``False``). Uses a bare ``print`` like the rest of
+    ``tools``/``server`` (see ``server/wig20.py``), so the note lands next to the
+    search banner without any logging configuration.
+    """
+    calls = ", ".join(
+        f"{call['function']['name']}({tool_call_query(call, '?')})"
+        for call in tool_calls
+    )
+    action = "recovered and run" if executed else "stripped (no extra search)"
+    print(f"[web_search] DSML tool call in {where}: {action}: {calls}")
+
+
 def answer_with_tool_call(
     prompt: str,
     chat,
@@ -377,13 +491,21 @@ def answer_with_tool_call(
     ``chat`` is a callable ``chat(messages, tools=None, tool_choice=None)`` that
     posts to an OpenAI-compatible chat endpoint and returns the assistant
     ``message`` dict; ``tools/deepseek.py`` and ``tools/glm.py`` pass their own
-    (their auth, URL and model stay in the wrapper). The prompt goes straight to
-    the model, and only the first requested call is executed, so at most one
-    search runs -- the same one-search budget the pre-search mode spends.
+    (their auth, URL and model stay in the wrapper). Exactly one search runs --
+    the model picks the query on the first turn, the provider runs it once, and
+    the results ground a second, tool-less turn -- which is the same one-search
+    budget the pre-search mode spends, so providers stay comparable.
 
     ``tool_choice`` stays ``"auto"`` because DeepSeek's thinking mode (the
     default ``deepseek-flash``) rejects a forced ``tool_choice`` with HTTP 400,
     so the single-search guarantee is enforced here rather than by the API.
+
+    The one wrinkle is that DeepSeek's thinking-mode models sometimes return the
+    call as DSML text in ``content`` instead of the structured ``tool_calls``
+    field (see ``dsml_tool_calls``). A call recovered from the first turn is run
+    like any other -- still the one search -- and any DSML left in the grounded
+    answer is stripped so the raw markup is never printed. Either encounter is
+    reported on the console by ``log_dsml_tool_calls``.
     """
     messages = [
         {"role": "system", "content": TOOL_CALL_SYSTEM_PROMPT},
@@ -393,35 +515,47 @@ def answer_with_tool_call(
     message = chat(messages, tools=[WEB_SEARCH_TOOL], tool_choice="auto")
     tool_calls = message.get("tool_calls") or []
     if not tool_calls:
-        # The model answered without searching; there is nothing to run.
-        return message.get("content") or ""
+        # DeepSeek's thinking mode sometimes returns the call as DSML text in
+        # ``content`` instead of ``tool_calls``; recover it so the one search
+        # still runs rather than the raw markup being returned as the answer.
+        tool_calls, cleaned = dsml_tool_calls(message.get("content") or "")
+        if tool_calls:
+            log_dsml_tool_calls(tool_calls, "first turn", executed=True)
+            message["content"] = cleaned
+            message["tool_calls"] = tool_calls
 
-    # Exactly one search, for a fair comparison with the pre-search mode: keep
-    # only the first call so a model that emits several parallel calls still
-    # triggers a single search.
-    tool_call = tool_calls[0]
-    message["tool_calls"] = [tool_call]
-    messages.append(message)
+    if tool_calls:
+        # Keep only the first call so a model that emits several parallel calls
+        # still triggers a single search.
+        tool_call = tool_calls[0]
+        message["tool_calls"] = [tool_call]
+        messages.append(message)
 
-    # ``run_provider_search`` prints the per-call banner, sources and usage.
-    search_payload = run_provider_search(
-        tool_call_query(tool_call, prompt),
-        web_provider=web_provider,
-        approach=approach,
-        max_results=max_results,
-        chat_label=chat_label,
-    )
-    messages.append(
-        {
-            "role": "tool",
-            "tool_call_id": tool_call.get("id", ""),
-            "content": tool_search_result(search_payload, web_provider),
-        }
-    )
+        # ``run_provider_search`` prints the per-call banner, sources and usage.
+        search_payload = run_provider_search(
+            tool_call_query(tool_call, prompt),
+            web_provider=web_provider,
+            approach=approach,
+            max_results=max_results,
+            chat_label=chat_label,
+        )
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": tool_call.get("id", ""),
+                "content": tool_search_result(search_payload, web_provider),
+            }
+        )
 
-    # Final answer, without tools, from the single search's evidence.
-    answer = chat(messages)
-    return answer.get("content") or ""
+        # Grounded answer, without tools, from the single search's evidence.
+        message = chat(messages)
+
+    # The one-search budget is spent, so any DSML left in the final answer is
+    # only stripped (and logged) -- never turned into another search.
+    stray_calls, answer = dsml_tool_calls(message.get("content") or "")
+    if stray_calls:
+        log_dsml_tool_calls(stray_calls, "final answer", executed=False)
+    return answer
 
 
 # --------------------------------------------------------------------------- #
