@@ -364,22 +364,18 @@ def approach_none_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 # External grounding: Tavily / Parallel / GLM results passed to the model
 # --------------------------------------------------------------------------- #
-def _grounded_requests(prompt: str, web_provider: str, **search_options) -> None:
-    """Search ``web_provider`` (requests), then a grounded OpenAI answer."""
-    messages = web_search.grounded_messages(
-        prompt, web_provider, "requests", **search_options
-    )
+def _grounded_requests(prompt: str, provider) -> None:
+    """Search the bound provider (requests), then a grounded OpenAI answer."""
+    messages = provider.grounded_messages(prompt)
     print(f"\nAsking OpenAI ({OPENAI_MODEL})...")
     data = openai_response_requests(messages)
     print("\n--- OpenAI answer ---")
     print(openai_responses.extract_response_text(data))
 
 
-def _grounded_sdk(prompt: str, web_provider: str, **search_options) -> None:
-    """Search ``web_provider`` (SDK), then answer grounded via the OpenAI SDK."""
-    messages = web_search.grounded_messages(
-        prompt, web_provider, "sdk", **search_options
-    )
+def _grounded_sdk(prompt: str, provider) -> None:
+    """Search the bound provider (SDK), then answer grounded via the OpenAI SDK."""
+    messages = provider.grounded_messages(prompt)
     print(f"\nAsking OpenAI ({OPENAI_MODEL}) via SDK...")
     data = openai_response_sdk(messages)
     print("\n--- OpenAI answer ---")
@@ -399,29 +395,22 @@ def _require_external_provider(web_provider: str) -> None:
     )
 
 
-def _run_tool_call_approach(
-    prompt: str,
-    web_provider: str,
-    search_approach: str,
-    max_searches: int,
-    **search_options,
-) -> None:
+def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     """Let OpenAI drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
-    (``tool_call.run_tool_call``), backed by the external provider. The ``chat``
-    callable is OpenAI Chat Completions (HTTP or SDK), matching ``--approach``.
+    (``tool_call.run_tool_call``), backed by the bound external provider. The
+    ``chat`` callable is OpenAI Chat Completions (HTTP or SDK), matching the
+    bound approach.
     """
-    chat = _chat_requests if search_approach == "requests" else _chat_sdk
+    chat = _chat_requests if provider.approach == "requests" else _chat_sdk
     tool_call.run_tool_call(
         prompt,
         chat,
         "OpenAI",
         OPENAI_MODEL,
-        web_provider=web_provider,
-        approach=search_approach,
+        provider,
         max_searches=max_searches,
-        **search_options,
     )
 
 
@@ -436,23 +425,27 @@ def approach_requests_chat(
     **search_options,
 ) -> None:
     """OpenAI via raw HTTP: native, ungrounded, grounded, or model-driven."""
-    if tool_call:
-        _require_external_provider(web_provider)
-        _run_tool_call_approach(
-            prompt, web_provider, "requests", max_searches, **search_options
-        )
-    elif web_provider == "native":
+    if not tool_call and web_provider == "native":
         search_format.print_banner(
             "Approach: requests-chat (Responses API + native web_search tool)"
         )
         approach_native_requests(prompt)
-    elif web_provider == "none":
+        return
+    if not tool_call and web_provider == "none":
         search_format.print_banner(
             "Approach: requests-chat (plain Chat Completions, no web search)"
         )
         approach_none_requests(prompt)
+        return
+    if tool_call:
+        _require_external_provider(web_provider)
+    provider = web_search.bind_provider(
+        web_provider, approach="requests", **search_options
+    )
+    if tool_call:
+        _run_tool_call_approach(prompt, provider, max_searches)
     else:
-        _grounded_requests(prompt, web_provider, **search_options)
+        _grounded_requests(prompt, provider)
 
 
 def approach_sdk_chat(
@@ -463,23 +456,27 @@ def approach_sdk_chat(
     **search_options,
 ) -> None:
     """OpenAI via the SDK: native, ungrounded, grounded, or model-driven."""
-    if tool_call:
-        _require_external_provider(web_provider)
-        _run_tool_call_approach(
-            prompt, web_provider, "sdk", max_searches, **search_options
-        )
-    elif web_provider == "native":
+    if not tool_call and web_provider == "native":
         search_format.print_banner(
             "Approach: sdk-chat (OpenAI SDK responses.create + native web_search)"
         )
         approach_native_sdk(prompt)
-    elif web_provider == "none":
+        return
+    if not tool_call and web_provider == "none":
         search_format.print_banner(
             "Approach: sdk-chat (OpenAI SDK chat.completions, no web search)"
         )
         approach_none_sdk(prompt)
+        return
+    if tool_call:
+        _require_external_provider(web_provider)
+    provider = web_search.bind_provider(
+        web_provider, approach="sdk", **search_options
+    )
+    if tool_call:
+        _run_tool_call_approach(prompt, provider, max_searches)
     else:
-        _grounded_sdk(prompt, web_provider, **search_options)
+        _grounded_sdk(prompt, provider)
 
 # --------------------------------------------------------------------------- #
 # CLI

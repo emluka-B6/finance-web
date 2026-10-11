@@ -5,23 +5,23 @@ Extracted from ``tools/web_search.py``. Where ``tools/web_search.py`` is the
 *search-first* path (the caller searches, then grounds the answer), this module
 is the *model-driven* path (``--tool-call``): the prompt goes straight to an
 OpenAI-compatible chat with a ``web_search`` function tool, the model chooses
-the query, and the provider search runs through the platform's registry. The
-two paths stay comparable because exactly one search runs by default.
+the query, and the search runs through the bound web-search provider passed in.
+The two paths stay comparable because exactly one search runs by default.
 
 Contents: ``WEB_SEARCH_TOOL`` / ``TOOL_CALL_SYSTEM_PROMPT`` (the stable tool and
-prompt every wrapper exposes), ``tool_call_arguments`` / ``tool_call_query`` /
-``tool_search_result`` (parsing and serialisation), ``log_dsml_tool_calls`` (the
-DeepSeek DSML report, see ``tools/dsml.py``), ``answer_with_tool_call`` (the
-driver), ``run_tool_call`` (wrapper banner/answer lines) and
-``require_external_provider`` (the ``--tool-call`` guard).
+prompt every wrapper exposes), ``tool_call_arguments`` / ``tool_call_query``
+(parsing), ``log_dsml_tool_calls`` (the DeepSeek DSML report, see
+``tools/dsml.py``), ``answer_with_tool_call`` (the driver), ``run_tool_call``
+(wrapper banner/answer lines) and ``require_external_provider`` (the
+``--tool-call`` guard).
 
-``answer_with_tool_call`` takes a ``chat`` callable, so the wrappers keep their
-auth, URL and model (``tools/deepseek.py``, ``tools/glm.py``, ``tools/gpt.py``
-each pass their own). This module imports ``tools/web_search.py`` for the
-provider registry and the per-search printing; ``web_search`` does not import
-it, so there is no cycle. Running ``python tools/deepseek.py`` puts ``tools/``
-on ``sys.path``, so the bare imports resolve; importing this module as
-``tools.tool_call`` from the project root needs the fallback below.
+``answer_with_tool_call`` takes a ``chat`` callable and a ``BoundProvider``, so
+the wrappers keep their auth, URL and model (``tools/deepseek.py``,
+``tools/glm.py``, ``tools/gpt.py`` each pass their own) while the provider name
+and its recency/scope knobs stay bound in the object. Running
+``python tools/deepseek.py`` puts ``tools/`` on ``sys.path``, so the bare
+imports resolve; importing this module as ``tools.tool_call`` from the project
+root needs the fallback below.
 """
 
 import json
@@ -29,14 +29,9 @@ import json
 try:  # ``python tools/deepseek.py`` / ``python tools/glm.py`` / ``tools/gpt.py``
     import dsml
     import search_format
-    import web_search
 except ImportError:  # ``import tools.tool_call``
     from tools import dsml
     from tools import search_format
-    from tools import web_search
-
-DEFAULT_WEB_PROVIDER = web_search.DEFAULT_WEB_PROVIDER
-DEFAULT_TIME_RANGE = web_search.DEFAULT_TIME_RANGE
 
 
 # --------------------------------------------------------------------------- #
@@ -124,18 +119,6 @@ def tool_call_query(tool_call: dict, fallback: str) -> str:
     return tool_call_arguments(tool_call).get("query") or fallback
 
 
-def tool_search_result(
-    search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
-) -> str:
-    """Serialise provider results as the JSON string a ``tool`` message carries."""
-    payload = {"results": web_search.normalise_results(search_payload, web_provider)}
-    # Only Tavily returns a short LLM-generated answer worth forwarding.
-    answer = web_search.get_provider(web_provider).answer_text(search_payload)
-    if answer:
-        payload["answer"] = answer
-    return json.dumps(payload, ensure_ascii=False)
-
-
 def log_dsml_tool_calls(tool_calls: list, where: str, executed: bool) -> None:
     """Print a console note that DeepSeek returned tool calls as DSML text.
 
@@ -159,24 +142,19 @@ def log_dsml_tool_calls(tool_calls: list, where: str, executed: bool) -> None:
 def answer_with_tool_call(
     prompt: str,
     chat,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-    approach: str = "requests",
-    max_results: int | None = None,
-    chat_label: str = "tool-call",
-    time_range: str | None = DEFAULT_TIME_RANGE,
-    topic: str | None = None,
-    mode: str | None = None,
-    after_date: str | None = None,
-    live: bool = False,
-    location: str | None = None,
+    provider,
     max_searches: int = 1,
 ) -> str:
     """Run the tool-call exchange and return the model's answer.
 
+    ``provider`` is a ``tools/web_search.py`` ``BoundProvider``: the selected
+    web-search provider already bound to its approach and recency/scope knobs,
+    so the driver never sees the provider name or the whole option set.
+
     ``chat`` is a callable ``chat(messages, tools=None, tool_choice=None)`` that
     posts to an OpenAI-compatible chat endpoint and returns the assistant
-    ``message`` dict; ``tools/deepseek.py`` and ``tools/glm.py`` pass their own
-    (their auth, URL and model stay in the wrapper).
+    ``message`` dict; ``tools/deepseek.py``, ``tools/glm.py`` and ``tools/gpt.py``
+    pass their own (their auth, URL and model stay in the wrapper).
 
     ``max_searches`` bounds how many provider searches the model may run before
     it must answer (at least 1). The default (1) keeps the original behaviour --
@@ -196,10 +174,9 @@ def answer_with_tool_call(
     stripped so the raw markup is never printed. Either encounter is reported on
     the console by ``log_dsml_tool_calls``.
 
-    The recency/scope knobs (``time_range``/``topic``/``mode``/``after_date``/
-    ``live``/``location``) set the defaults for every search; the model may
-    override ``time_range`` and ``max_results`` per call through the tool's
-    arguments.
+    The bound provider sets the recency/scope defaults for every search; the
+    model may override ``time_range`` and ``max_results`` per call through the
+    tool's arguments.
     """
     max_searches = max(1, max_searches)
     messages = [
@@ -232,30 +209,21 @@ def answer_with_tool_call(
         message["tool_calls"] = [tool_call]
         messages.append(message)
 
-        # The model may widen the window or ask for more results per call.
+        # The model may widen the window or ask for more results per call; the
+        # bound provider falls back to its own values for anything it omits.
         arguments = tool_call_arguments(tool_call)
-        call_time_range = arguments.get("time_range") or time_range
-        call_max_results = arguments.get("max_results") or max_results
 
-        # ``run_provider_search`` prints the per-call banner, sources and usage.
-        search_payload = web_search.run_provider_search(
+        # ``provider.run_search`` prints the per-call banner, sources and usage.
+        search_payload = provider.run_search(
             arguments.get("query") or prompt,
-            web_provider=web_provider,
-            approach=approach,
-            max_results=call_max_results,
-            chat_label=chat_label,
-            time_range=call_time_range,
-            topic=topic,
-            mode=mode,
-            after_date=after_date,
-            live=live,
-            location=location,
+            time_range=arguments.get("time_range"),
+            max_results=arguments.get("max_results"),
         )
         messages.append(
             {
                 "role": "tool",
                 "tool_call_id": tool_call.get("id", ""),
-                "content": tool_search_result(search_payload, web_provider),
+                "content": provider.as_tool_result(search_payload),
             }
         )
         searches += 1
@@ -294,15 +262,7 @@ def run_tool_call(
     chat,
     name: str,
     model: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-    approach: str = "requests",
-    max_results: int | None = None,
-    time_range: str | None = DEFAULT_TIME_RANGE,
-    topic: str | None = None,
-    mode: str | None = None,
-    after_date: str | None = None,
-    live: bool = False,
-    location: str | None = None,
+    provider,
     max_searches: int = 1,
 ) -> str:
     """Let ``name`` drive up to ``max_searches`` provider searches, then answer.
@@ -310,30 +270,19 @@ def run_tool_call(
     Prints the ``LLM-driven`` banner and the wrapper's "Asking ..."/"--- ...
     answer ---" lines around the shared driver (``answer_with_tool_call``), which
     prints the per-search banner, sources and usage. ``name``/``model`` only
-    shape the console output ("DeepSeek", "deepseek-flash"). The remaining knobs
-    are forwarded to ``answer_with_tool_call``.
+    shape the console output ("DeepSeek", "deepseek-flash"); ``provider`` is the
+    bound web-search provider (see ``tools/web_search.py``) the driver searches
+    through, so the provider name and its options are not threaded separately.
     """
     search_format.print_banner(
-        f"Approach: {approach}-tool-call ({web_provider} {approach}, LLM-driven)"
+        f"Approach: {provider.approach}-tool-call "
+        f"({provider.name} {provider.approach}, LLM-driven)"
     )
     print(
         f"\nAsking {name} ({model}) with a web_search tool "
         f"(up to {max(1, max_searches)} search(es))..."
     )
-    answer = answer_with_tool_call(
-        prompt,
-        chat,
-        web_provider=web_provider,
-        approach=approach,
-        max_results=max_results,
-        time_range=time_range,
-        topic=topic,
-        mode=mode,
-        after_date=after_date,
-        live=live,
-        location=location,
-        max_searches=max_searches,
-    )
+    answer = answer_with_tool_call(prompt, chat, provider, max_searches=max_searches)
     print(f"\n--- {name} answer ---")
     print(answer)
     return answer

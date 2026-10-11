@@ -1,8 +1,8 @@
 """Tests for ``tools/tool_call.py`` -- the model-driven (``--tool-call``) path.
 
-The driver takes a ``chat`` callable and calls
-``web_search.run_provider_search`` for the actual search; both are faked here so
-the tests stay offline and deterministic.
+The driver takes a ``chat`` callable and a bound web-search provider
+(``web_search.BoundProvider``); both are faked here so the tests stay offline
+and deterministic.
 """
 
 import json
@@ -33,28 +33,6 @@ def test_tool_call_query_uses_fallback():
     assert tool_call.tool_call_query(call, "fallback") == "q"
 
 
-def test_tool_search_result_forwards_tavily_answer():
-    payload = {
-        "results": [
-            {"title": "T", "url": "u", "published_date": "d", "content": "c"}
-        ],
-        "answer": "the answer",
-    }
-    parsed = json.loads(tool_call.tool_search_result(payload, "tavily"))
-    assert parsed["answer"] == "the answer"
-    assert parsed["results"][0]["title"] == "T"
-
-
-def test_tool_search_result_omits_answer_for_parallel():
-    payload = {
-        "results": [
-            {"title": "P", "url": "u", "publish_date": "d", "excerpts": ["e"]}
-        ]
-    }
-    parsed = json.loads(tool_call.tool_search_result(payload, "parallel"))
-    assert "answer" not in parsed
-
-
 # --------------------------------------------------------------------------- #
 # Guard
 # --------------------------------------------------------------------------- #
@@ -68,23 +46,39 @@ def test_require_external_provider_rejects_blocked():
 # --------------------------------------------------------------------------- #
 # Driver
 # --------------------------------------------------------------------------- #
-def _fake_search(payload, calls):
-    def run(prompt, **kwargs):
-        calls.append((prompt, kwargs))
-        return payload
+class _FakeProvider:
+    """Minimal stand-in for ``web_search.BoundProvider`` for the driver tests.
 
-    return run
+    Records the searches the driver asks for and returns a canned payload, so
+    the driver can be exercised without a live provider or a network call.
+    """
+
+    name = "tavily"
+    approach = "requests"
+
+    def __init__(self, payload=None):
+        self.payload = payload if payload is not None else {"results": []}
+        self.run_calls = []
+
+    def run_search(
+        self, prompt, *, chat_label="chat", time_range=None, max_results=None
+    ):
+        self.run_calls.append(
+            {
+                "prompt": prompt,
+                "time_range": time_range,
+                "max_results": max_results,
+            }
+        )
+        return self.payload
+
+    def as_tool_result(self, search_payload):
+        return json.dumps({"results": []})
 
 
-def test_driver_runs_one_search_then_answers(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        tool_call.web_search,
-        "run_provider_search",
-        _fake_search(
-            {"results": [{"title": "T", "url": "u", "published_date": "d", "content": "c"}]},
-            calls,
-        ),
+def test_driver_runs_one_search_then_answers():
+    provider = _FakeProvider(
+        {"results": [{"title": "T", "url": "u", "published_date": "d", "content": "c"}]}
     )
     scripted = [
         {
@@ -104,17 +98,14 @@ def test_driver_runs_one_search_then_answers(monkeypatch):
     def chat(messages, tools=None, tool_choice=None):
         return scripted.pop(0)
 
-    answer = tool_call.answer_with_tool_call("q", chat, max_searches=1)
+    answer = tool_call.answer_with_tool_call("q", chat, provider, max_searches=1)
     assert answer == "Grounded answer [1]."
-    assert len(calls) == 1
-    assert calls[0][0] == "fed"
+    assert len(provider.run_calls) == 1
+    assert provider.run_calls[0]["prompt"] == "fed"
 
 
-def test_driver_recovers_dsml_tool_call(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        tool_call.web_search, "run_provider_search", _fake_search({"results": []}, calls)
-    )
+def test_driver_recovers_dsml_tool_call():
+    provider = _FakeProvider()
     dsml_text = (
         f"<{BAR}DSML{BAR}invoke name=\"web_search\">"
         f"<{BAR}DSML{BAR}parameter name=\"query\" string=\"true\">fed"
@@ -129,21 +120,22 @@ def test_driver_recovers_dsml_tool_call(monkeypatch):
     def chat(messages, tools=None, tool_choice=None):
         return scripted.pop(0)
 
-    answer = tool_call.answer_with_tool_call("q", chat, max_searches=1)
+    answer = tool_call.answer_with_tool_call("q", chat, provider, max_searches=1)
     assert answer == "Final answer."
-    assert [call[0] for call in calls] == ["fed"]
+    assert [call["prompt"] for call in provider.run_calls] == ["fed"]
 
 
-def test_driver_answers_without_search_when_model_declines(monkeypatch):
-    def fail(*args, **kwargs):  # pragma: no cover - must not be called
-        raise AssertionError("search should not run")
-
-    monkeypatch.setattr(tool_call.web_search, "run_provider_search", fail)
+def test_driver_answers_without_search_when_model_declines():
+    class _NoSearchProvider(_FakeProvider):
+        def run_search(self, *args, **kwargs):  # pragma: no cover
+            raise AssertionError("search should not run")
 
     def chat(messages, tools=None, tool_choice=None):
         return {"role": "assistant", "content": "No search needed."}
 
-    answer = tool_call.answer_with_tool_call("q", chat, max_searches=1)
+    answer = tool_call.answer_with_tool_call(
+        "q", chat, _NoSearchProvider(), max_searches=1
+    )
     assert answer == "No search needed."
 
 
@@ -157,16 +149,9 @@ def _dsml_call(query: str) -> str:
     )
 
 
-def test_driver_only_one_search_when_dsml_in_final_turn(monkeypatch):
+def test_driver_only_one_search_when_dsml_in_final_turn():
     """A DSML call in the grounded turn is stripped, never searched again."""
-    searches = {"n": 0}
-
-    def fake_search(prompt, **kwargs):
-        searches["n"] += 1
-        return {"results": []}
-
-    monkeypatch.setattr(tool_call.web_search, "run_provider_search", fake_search)
-
+    provider = _FakeProvider()
     replies = [_dsml_call("first"), _dsml_call("second")]
     calls = {"n": 0}
 
@@ -174,19 +159,14 @@ def test_driver_only_one_search_when_dsml_in_final_turn(monkeypatch):
         calls["n"] += 1
         return {"role": "assistant", "content": replies[calls["n"] - 1]}
 
-    answer = tool_call.answer_with_tool_call("Q?", chat, max_searches=1)
-    assert searches["n"] == 1
+    answer = tool_call.answer_with_tool_call("Q?", chat, provider, max_searches=1)
+    assert len(provider.run_calls) == 1
     assert calls["n"] == 2
     assert answer == ""
 
 
-def test_driver_logs_dsml_recovery(monkeypatch, capsys):
+def test_driver_logs_dsml_recovery(capsys):
     """Recovering a tool-call-turn DSML call prints a console note."""
-    monkeypatch.setattr(
-        tool_call.web_search,
-        "run_provider_search",
-        lambda prompt, **kwargs: {"results": []},
-    )
     replies = [_dsml_call("Fed rate 2026"), "The Fed held rates."]
     calls = {"n": 0}
 
@@ -194,20 +174,15 @@ def test_driver_logs_dsml_recovery(monkeypatch, capsys):
         calls["n"] += 1
         return {"role": "assistant", "content": replies[calls["n"] - 1]}
 
-    tool_call.answer_with_tool_call("Fed?", chat, max_searches=1)
+    tool_call.answer_with_tool_call("Fed?", chat, _FakeProvider(), max_searches=1)
     out = capsys.readouterr().out
     assert "[web_search] DSML tool call in tool-call turn" in out
     assert "recovered and run" in out
     assert "web_search(Fed rate 2026)" in out
 
 
-def test_driver_logs_stripped_final_dsml(monkeypatch, capsys):
+def test_driver_logs_stripped_final_dsml(capsys):
     """A DSML stray in the grounded turn is logged as stripped."""
-    monkeypatch.setattr(
-        tool_call.web_search,
-        "run_provider_search",
-        lambda prompt, **kwargs: {"results": []},
-    )
     replies = [
         {
             "role": "assistant",
@@ -228,7 +203,7 @@ def test_driver_logs_stripped_final_dsml(monkeypatch, capsys):
         calls["n"] += 1
         return replies[calls["n"] - 1]
 
-    tool_call.answer_with_tool_call("Q?", chat, max_searches=1)
+    tool_call.answer_with_tool_call("Q?", chat, _FakeProvider(), max_searches=1)
     out = capsys.readouterr().out
     assert "[web_search] DSML tool call in final answer" in out
     assert "stripped (no extra search)" in out

@@ -113,15 +113,12 @@ DEFAULT_PROMPT = common.DEFAULT_PROMPT
 def deepseek_answer_requests(
     prompt: str,
     search_payload: dict,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
+    provider,
 ) -> str:
     """Ask DeepSeek to answer ``prompt`` grounded in ``search_payload``."""
-    # The grounding instructions and context block are built by the shared
-    # provider module, so Z.ai receives the exact same prompt (see
-    # ``tools/glm.py``).
-    system, user = web_search.build_grounded_messages(
-        prompt, search_payload, web_provider
-    )
+    # The grounding instructions and context block are built by the bound
+    # provider, so Z.ai receives the exact same prompt (see ``tools/glm.py``).
+    system, user = provider.build_grounded_messages(prompt, search_payload)
     data = llm_chat.chat_completions(
         DEEPSEEK_CHAT_URL,
         DEEPSEEK_API_KEY,
@@ -162,40 +159,20 @@ def _post_chat(messages: list, tools=None, tool_choice=None) -> dict:
 # --------------------------------------------------------------------------- #
 # Approach runners (search-first vs model-driven)
 # --------------------------------------------------------------------------- #
-def _run_grounded_approach(
-    prompt: str,
-    web_provider: str,
-    search_approach: str,
-    queries,
-    **search_options,
-) -> None:
-    """Search with one provider implementation, then ask DeepSeek to answer.
+def _run_grounded_approach(prompt: str, provider) -> None:
+    """Search with the bound provider, then ask DeepSeek to answer.
 
-    The search-first mode: ``web_search.run_provider_search`` prints the banner,
-    sources and usage, then the results ground the answer. ``search_options`` are
-    the recency/scope knobs (``max_results``, ``time_range``, ``topic``,
-    ``mode``, ``after_date``, ``live``, ``location``).
+    The search-first mode: ``provider.run_search`` prints the banner, sources and
+    usage, then the results ground the answer.
     """
-    search_payload = web_search.run_provider_search(
-        prompt,
-        web_provider=web_provider,
-        approach=search_approach,
-        queries=queries,
-        **search_options,
-    )
+    search_payload = provider.run_search(prompt)
     print(f"\nAsking DeepSeek ({DEEPSEEK_MODEL})...")
-    answer = deepseek_answer_requests(prompt, search_payload, web_provider)
+    answer = deepseek_answer_requests(prompt, search_payload, provider)
     print("\n--- DeepSeek answer ---")
     print(answer)
 
 
-def _run_tool_call_approach(
-    prompt: str,
-    web_provider: str,
-    search_approach: str,
-    max_searches: int,
-    **search_options,
-) -> None:
+def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     """Let DeepSeek drive up to ``max_searches`` provider searches itself.
 
     The prompt goes straight to the model through the shared driver
@@ -207,10 +184,8 @@ def _run_tool_call_approach(
         _post_chat,
         "DeepSeek",
         DEEPSEEK_MODEL,
-        web_provider=web_provider,
-        approach=search_approach,
+        provider,
         max_searches=max_searches,
-        **search_options,
     )
 
 
@@ -225,16 +200,16 @@ def approach_requests_chat(
     """Provider via ``requests``, then a grounded DeepSeek answer.
 
     With ``tool_call`` the prompt goes straight to DeepSeek, which drives the
-    ``requests``-based provider search itself.
+    ``requests``-based provider search itself. The provider is bound here, once,
+    so every level below receives a single object.
     """
+    provider = web_search.bind_provider(
+        web_provider, approach="requests", queries=queries, **search_options
+    )
     if tool_call:
-        _run_tool_call_approach(
-            prompt, web_provider, "requests", max_searches, **search_options
-        )
+        _run_tool_call_approach(prompt, provider, max_searches)
     else:
-        _run_grounded_approach(
-            prompt, web_provider, "requests", queries, **search_options
-        )
+        _run_grounded_approach(prompt, provider)
 
 
 def approach_sdk_chat(
@@ -248,16 +223,16 @@ def approach_sdk_chat(
     """Provider via its SDK, then a grounded DeepSeek answer.
 
     With ``tool_call`` the prompt goes straight to DeepSeek, which drives the
-    SDK-based provider search itself.
+    SDK-based provider search itself. The provider is bound here, once, so every
+    level below receives a single object.
     """
+    provider = web_search.bind_provider(
+        web_provider, approach="sdk", queries=queries, **search_options
+    )
     if tool_call:
-        _run_tool_call_approach(
-            prompt, web_provider, "sdk", max_searches, **search_options
-        )
+        _run_tool_call_approach(prompt, provider, max_searches)
     else:
-        _run_grounded_approach(
-            prompt, web_provider, "sdk", queries, **search_options
-        )
+        _run_grounded_approach(prompt, provider)
 
 
 # --------------------------------------------------------------------------- #

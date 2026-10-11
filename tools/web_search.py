@@ -12,20 +12,20 @@ so there is one implementation of each step:
 
 * ``PROVIDERS`` / ``get_provider`` -- the registry of ``WebSearchProvider``
   instances (see ``tools/providers.py``), keyed by ``--web-provider``.
-* ``search_web``          -- dispatch to the selected provider.
-* ``normalise_results``   -- map provider results onto one shape (via the
-  provider's ``to_sources``).
+* ``BoundProvider`` / ``bind_provider`` -- the provider bound once to its
+  search options (approach plus the recency/scope knobs). The wrappers create
+  it at the CLI boundary and pass this single object down, so neither the
+  provider name nor the option set travels through the call levels below.
 * ``normalise_queries``   -- accept a list or a comma-separated query string.
-* ``print_provider_*``    -- print the provider's summary, sources and usage.
-* ``build_grounded_messages`` -- turn the results into the system/user messages
-  that ground the answer.
-* ``run_provider_search`` -- search, print the results, and return the payload.
-* ``grounded_messages``   -- search and return the system/user messages that
-  ground the answer (shared by the GLM/GPT wrappers).
 * ``add_search_option_arguments`` / ``search_option_values`` -- the shared
   recency/scope CLI flags (``--time-range``, ``--topic``, ``--mode``,
   ``--news``, ``--after-date``, ``--live``, ``--location``, ``--max-results``)
   and the parsed values, reused by every model wrapper.
+
+The provider-agnostic steps that used to be free functions taking
+``web_provider`` plus the whole option set -- search, result normalisation,
+console output and the grounded-message builder -- are now methods on
+``BoundProvider``.
 
 The provider-specific ``if web_provider == ...`` branches that used to live here
 (dispatch, result keys, console summary/usage, the grounded summary) now sit on
@@ -47,6 +47,8 @@ API); each provider module also runs on its own
 script in it is run, and any of those names would shadow the installed provider
 SDK (see the notes in those modules).
 """
+
+import json
 
 # Provider search lives in its own module so it can be reused, and run on its
 # own, without this wrapper. This module is a library (no CLI of its own), but
@@ -109,8 +111,8 @@ time_range_after_date = parallel_search.time_range_after_date
 def get_provider(web_provider: str = DEFAULT_WEB_PROVIDER):
     """Return the registered provider for ``web_provider``.
 
-    Raises ``ValueError`` for an unknown name, mirroring the check ``search_web``
-    used to do inline.
+    Raises ``ValueError`` for an unknown name, which is what ``bind_provider``
+    relies on.
     """
     try:
         return PROVIDERS[web_provider]
@@ -122,20 +124,8 @@ def get_provider(web_provider: str = DEFAULT_WEB_PROVIDER):
 
 
 # --------------------------------------------------------------------------- #
-# Result normalisation
+# Query helpers
 # --------------------------------------------------------------------------- #
-def normalise_results(
-    search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
-) -> list:
-    """Normalise every result in ``search_payload`` for provider-agnostic use.
-
-    Delegates to the provider, which knows its own result keys (Tavily/Parallel
-    list ``results``; Z.ai's standalone API uses ``search_result``) and maps them
-    onto the shared ``title``/``date``/``url``/``text`` shape.
-    """
-    return get_provider(web_provider).to_sources(search_payload)
-
-
 def normalise_queries(search_queries) -> list:
     """Accept a list or a comma-separated string of keyword queries.
 
@@ -146,208 +136,216 @@ def normalise_queries(search_queries) -> list:
 
 
 # --------------------------------------------------------------------------- #
-# Provider dispatch
+# Bound provider (provider + its search options, bound once at the boundary)
 # --------------------------------------------------------------------------- #
-def search_web(
-    prompt: str,
+class BoundProvider:
+    """A ``WebSearchProvider`` bound to the options chosen on the command line.
+
+    The wrappers call :func:`bind_provider` once, at the CLI boundary, and pass
+    this object down instead of a provider-name string plus the whole option
+    set. It forwards the provider-specific work (search, result keys, console
+    summary/usage) to the wrapped provider and owns the provider-agnostic work
+    (the search banner, result printing and the grounded-message builder), so
+    each lower level receives one object rather than the provider name and the
+    recency/scope knobs.
+    """
+
+    def __init__(
+        self,
+        provider,
+        *,
+        approach: str = "requests",
+        max_results: int | None = None,
+        queries=None,
+        time_range: str | None = DEFAULT_TIME_RANGE,
+        topic: str | None = None,
+        mode: str | None = None,
+        after_date: str | None = None,
+        live: bool = False,
+        location: str | None = None,
+    ):
+        self.provider = provider
+        self.name = provider.name
+        self.approach = approach
+        self.max_results = max_results
+        self.queries = queries
+        self.time_range = time_range
+        self.topic = topic
+        self.mode = mode
+        self.after_date = after_date
+        self.live = live
+        self.location = location
+
+    # -- provider-specific work, forwarded to the wrapped provider --------- #
+    def to_sources(self, search_payload: dict) -> list:
+        """Map a native payload onto the shared title/date/url/text shape."""
+        return self.provider.to_sources(search_payload)
+
+    def answer_text(self, search_payload: dict):
+        """Return the provider's own short answer, or ``None``."""
+        return self.provider.answer_text(search_payload)
+
+    def grounded_summary_text(self, search_payload: dict) -> str:
+        """Return the provider's labelled answer block, or ``""``."""
+        return self.provider.grounded_summary_text(search_payload)
+
+    def describe(self) -> str:
+        """Return the provider-specific option line for the search banner."""
+        return self.provider.describe(
+            time_range=self.time_range,
+            topic=self.topic,
+            mode=self.mode,
+            after_date=self.after_date,
+            live=self.live,
+        )
+
+    # -- provider-agnostic work ------------------------------------------- #
+    def search(self, prompt: str, *, time_range=None, max_results=None) -> dict:
+        """Run one search, applying the tool-call overrides when given.
+
+        ``time_range``/``max_results`` come from the model's tool-call arguments
+        (``--tool-call`` mode); when they are ``None`` the bound values are used.
+        The remaining knobs are applied as bound, unchanged.
+        """
+        return self.provider.search(
+            prompt,
+            approach=self.approach,
+            max_results=(
+                max_results if max_results is not None else self.max_results
+            ),
+            queries=self.queries,
+            time_range=(
+                time_range if time_range is not None else self.time_range
+            ),
+            topic=self.topic,
+            mode=self.mode,
+            after_date=self.after_date,
+            live=self.live,
+            location=self.location,
+        )
+
+
+    def print_results(self, search_payload: dict) -> None:
+        """Print a numbered date/title/url block for every result found.
+
+        The source content is deliberately left out: it is sent to the LLM as
+        context, not dumped to the console. Run the provider modules directly to
+        inspect the raw results and their content.
+        """
+        search_format.print_sources(
+            self.to_sources(search_payload), include_text=False
+        )
+
+    def as_tool_result(self, search_payload: dict) -> str:
+        """Serialise results as the JSON string a ``tool`` message carries.
+
+        Only Tavily returns a short LLM-generated answer, forwarded alongside
+        the normalised results when the provider supplies one.
+        """
+        result = {"results": self.to_sources(search_payload)}
+        answer = self.answer_text(search_payload)
+        if answer:
+            result["answer"] = answer
+        return json.dumps(result, ensure_ascii=False)
+
+    def run_search(
+        self,
+        prompt: str,
+        *,
+        chat_label: str = "chat",
+        time_range=None,
+        max_results=None,
+    ) -> dict:
+        """Search, print the provider output, and return the raw payload.
+
+        Prints the same banner and detail blocks every wrapper uses, then
+        returns the raw payload for the caller's LLM step. ``chat_label`` only
+        shapes the banner: ``"chat"`` renders ``requests-chat (tavily requests)``.
+        """
+        search_format.print_banner(
+            f"Approach: {self.approach}-{chat_label} ({self.name} {self.approach})"
+        )
+
+        print(f"\nSearching {self.name} ({self.approach}) for:\n {prompt!r}")
+        description = self.describe()
+        if description:
+            print(description)
+        search_payload = self.search(
+            prompt, time_range=time_range, max_results=max_results
+        )
+        self.provider.summary(search_payload)
+        self.print_results(search_payload)
+        self.provider.usage(search_payload)
+        return search_payload
+
+    def build_grounded_messages(self, prompt: str, search_payload: dict) -> tuple:
+        """Build the ``system``/``user`` messages that ground the answer.
+
+        The messages carry the shared instructions and a compact context block
+        built from the provider's normalised results.
+
+        Shared by ``tools/deepseek.py`` and ``tools/glm.py`` so both models
+        receive the same instructions and the same compact context block,
+        varying only in which provider filled it.
+        """
+        # Build a compact context block from the provider's normalised results.
+        results = self.to_sources(search_payload)
+        context = "\n\n".join(
+            f"[{i + 1}] {r['title']}\n{r['url']}\n{r['text']}"
+            for i, r in enumerate(results)
+        )
+        # Only Tavily returns a short LLM-generated answer; the provider supplies
+        # the labelled block (or "" for Parallel/Z.ai).
+        provider_summary = self.grounded_summary_text(search_payload)
+
+        system = (
+            "You are a helpful assistant. Answer the user's question using ONLY the "
+            "web search results provided below. Cite sources by their [number] when "
+            "you use them. If the results do not contain the answer, say so."
+        )
+        user = (
+            f"Question: {prompt}\n\n"
+            f"{provider_summary}"
+            f"Web search results:\n{context}"
+        )
+        return system, user
+
+    def grounded_messages(
+        self, prompt: str, *, time_range=None, max_results=None
+    ) -> list:
+        """Search and return the messages that ground the answer.
+
+        Shared by ``tools/glm.py`` and ``tools/gpt.py``, whose external-grounding
+        approaches are identical: run the provider search (which prints the
+        banner, sources and usage), then wrap the results in the system/user
+        messages.
+        """
+        search_payload = self.run_search(
+            prompt, time_range=time_range, max_results=max_results
+        )
+        system, user = self.build_grounded_messages(prompt, search_payload)
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+
+
+def bind_provider(
     web_provider: str = DEFAULT_WEB_PROVIDER,
+    *,
     approach: str = "requests",
-    max_results: int | None = None,
-    queries=None,
-    time_range: str | None = DEFAULT_TIME_RANGE,
-    topic: str | None = None,
-    mode: str | None = None,
-    after_date: str | None = None,
-    live: bool = False,
-    location: str | None = None,
-) -> dict:
-    """Search with the selected provider and return its native payload.
+    **search_options,
+) -> BoundProvider:
+    """Look up ``web_provider`` and bind it to ``approach`` + ``search_options``.
 
-    ``approach`` is the provider-local implementation (``"requests"`` or
-    ``"sdk"``). The provider receives the whole shared option set and applies
-    its own defaults and translations (see ``tools/providers.py`` and each
-    ``*Provider``):
-
-    * ``time_range`` (``none``/``day``/``week``/``month``/``year``) filters
-      Tavily by publication date; Parallel converts it to an ``after_date``
-      lower bound; GLM ignores it.
-    * ``topic`` selects Tavily's ``general``/``news``/``finance`` (``None`` keeps
-      Tavily's own default).
-    * ``mode``/``after_date``/``live``/``location`` are Parallel-only;
-      ``after_date`` takes precedence over ``time_range``.
+    The single place that turns the CLI's provider name and option set into the
+    object every lower level receives, so the name and the recency/scope knobs
+    are resolved once instead of being threaded through each call. Raises
+    ``ValueError`` for an unknown name (via :func:`get_provider`).
     """
-    return get_provider(web_provider).search(
-        prompt,
-        approach=approach,
-        max_results=max_results,
-        queries=queries,
-        time_range=time_range,
-        topic=topic,
-        mode=mode,
-        after_date=after_date,
-        live=live,
-        location=location,
+    return BoundProvider(
+        get_provider(web_provider), approach=approach, **search_options
     )
-
-
-# --------------------------------------------------------------------------- #
-# Console output
-# --------------------------------------------------------------------------- #
-def print_provider_summary(
-    search_payload: dict,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-    max_chars: int = 600,
-) -> None:
-    """Print the provider's own short summary, if it returns one.
-
-    Only Tavily returns an LLM-generated ``answer``; the default provider hook
-    does nothing for Parallel and Z.ai.
-    """
-    get_provider(web_provider).summary(search_payload, max_chars)
-
-
-def print_provider_usage(
-    search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
-) -> None:
-    """Print provider metadata/billing, if the provider reports any.
-
-    Only Parallel reports billed ``usage``/``warnings``; the default hook does
-    nothing for the others.
-    """
-    get_provider(web_provider).usage(search_payload)
-
-
-def print_provider_results(
-    search_payload: dict, web_provider: str = DEFAULT_WEB_PROVIDER
-) -> None:
-    """Print a numbered date/title/url block for every result found.
-
-    The source content is deliberately left out: it is sent to the LLM as
-    context, not dumped to the console. Run the provider modules directly to
-    inspect the raw results and their content.
-    """
-    search_format.print_sources(
-        normalise_results(search_payload, web_provider), include_text=False
-    )
-
-
-# --------------------------------------------------------------------------- #
-# Grounded-answer plumbing
-# --------------------------------------------------------------------------- #
-def build_grounded_messages(
-    prompt: str,
-    search_payload: dict,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-) -> tuple:
-    """Build the ``system``/``user`` messages that ground the answer.
-
-    The messages carry the shared instructions and a compact context block
-    built from the provider's normalised results.
-
-    Shared by ``tools/deepseek.py`` and ``tools/glm.py`` so both models receive
-    the same instructions and the same compact context block, varying only in
-    which provider filled it.
-    """
-    # Build a compact context block from the provider's normalised results.
-    results = normalise_results(search_payload, web_provider)
-    context = "\n\n".join(
-        f"[{i + 1}] {r['title']}\n{r['url']}\n{r['text']}"
-        for i, r in enumerate(results)
-    )
-    # Only Tavily returns a short LLM-generated answer; the provider supplies
-    # the labelled block (or "" for Parallel/Z.ai).
-    provider_summary = get_provider(web_provider).grounded_summary_text(
-        search_payload
-    )
-
-    system = (
-        "You are a helpful assistant. Answer the user's question using ONLY the "
-        "web search results provided below. Cite sources by their [number] when "
-        "you use them. If the results do not contain the answer, say so."
-    )
-    user = (
-        f"Question: {prompt}\n\n"
-        f"{provider_summary}"
-        f"Web search results:\n{context}"
-    )
-    return system, user
-
-
-def grounded_messages(
-    prompt: str, web_provider: str, approach: str, **search_options
-) -> list:
-    """Search ``web_provider`` and return the messages that ground the answer.
-
-    Shared by ``tools/glm.py`` and ``tools/gpt.py``, whose external-grounding
-    approaches are identical: run the provider search (which prints the banner,
-    sources and usage), then wrap the results in the system/user messages.
-
-    ``**search_options`` are the recency/scope knobs forwarded to
-    ``run_provider_search`` (``max_results``, ``queries``, ``time_range``,
-    ``topic``, ``mode``, ``after_date``, ``live``, ``location``).
-    """
-    search_payload = run_provider_search(
-        prompt, web_provider=web_provider, approach=approach, **search_options
-    )
-    system, user = build_grounded_messages(prompt, search_payload, web_provider)
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
-
-
-def run_provider_search(
-    prompt: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
-    approach: str = "requests",
-    max_results: int | None = None,
-    queries=None,
-    chat_label: str = "chat",
-    time_range: str | None = DEFAULT_TIME_RANGE,
-    topic: str | None = None,
-    mode: str | None = None,
-    after_date: str | None = None,
-    live: bool = False,
-    location: str | None = None,
-) -> dict:
-    """Search with one provider implementation and print its results.
-
-    Prints the same banner and detail blocks every wrapper uses, then returns
-    the raw payload for the caller's LLM step. ``chat_label`` only shapes the
-    banner: ``"chat"`` renders ``requests-chat (tavily requests)``. The remaining
-    knobs are forwarded to ``search_web`` (see it for their per-provider effect).
-    """
-    search_format.print_banner(
-        f"Approach: {approach}-{chat_label} ({web_provider} {approach})"
-    )
-
-    print(f"\nSearching {web_provider} ({approach}) for:\n {prompt!r}")
-    description = get_provider(web_provider).describe(
-        time_range=time_range,
-        topic=topic,
-        mode=mode,
-        after_date=after_date,
-        live=live,
-    )
-    if description:
-        print(description)
-    search_payload = search_web(
-        prompt,
-        web_provider=web_provider,
-        approach=approach,
-        max_results=max_results,
-        queries=queries,
-        time_range=time_range,
-        topic=topic,
-        mode=mode,
-        after_date=after_date,
-        live=live,
-        location=location,
-    )
-    print_provider_summary(search_payload, web_provider)
-    print_provider_results(search_payload, web_provider)
-    print_provider_usage(search_payload, web_provider)
-    return search_payload
 
 
 # --------------------------------------------------------------------------- #
@@ -423,7 +421,7 @@ def search_option_values(args) -> dict:
 
     Resolves ``--news``/``--after-date`` into a single ``after_date`` (an
     explicit ``--after-date`` wins) and maps ``--time-range none`` to ``None``,
-    so the value can be forwarded straight to ``run_provider_search`` /
+    so the value can be forwarded straight to ``bind_provider`` /
     ``tool_call.run_tool_call``.
     """
     after_date = args.after_date

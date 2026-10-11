@@ -6,6 +6,8 @@ provider registry, result normalisation (now delegated to each provider's
 No network, no keys.
 """
 
+import json
+
 import pytest
 
 from tools import parallel_search, web_search
@@ -71,14 +73,14 @@ def test_unknown_provider_raises():
 # --------------------------------------------------------------------------- #
 # Result normalisation (delegated to each provider's to_sources)
 # --------------------------------------------------------------------------- #
-def test_normalise_results_tavily():
-    assert web_search.normalise_results(TAVILY_PAYLOAD, "tavily") == [
+def test_to_sources_tavily():
+    assert web_search.bind_provider("tavily").to_sources(TAVILY_PAYLOAD) == [
         {"title": "T", "date": "2024-01-02", "url": "https://t.example", "text": "body"}
     ]
 
 
-def test_normalise_results_parallel_joins_excerpts():
-    assert web_search.normalise_results(PARALLEL_PAYLOAD, "parallel") == [
+def test_to_sources_parallel_joins_excerpts():
+    assert web_search.bind_provider("parallel").to_sources(PARALLEL_PAYLOAD) == [
         {
             "title": "P",
             "date": "2023-05-06",
@@ -88,8 +90,8 @@ def test_normalise_results_parallel_joins_excerpts():
     ]
 
 
-def test_normalise_results_glm_reads_link_key():
-    assert web_search.normalise_results(GLM_PAYLOAD, "glm") == [
+def test_to_sources_glm_reads_link_key():
+    assert web_search.bind_provider("glm").to_sources(GLM_PAYLOAD) == [
         {
             "title": "G",
             "date": "2022-03-04",
@@ -124,7 +126,9 @@ def test_time_range_after_date():
 # Grounded messages
 # --------------------------------------------------------------------------- #
 def test_build_grounded_messages_tavily_includes_summary():
-    system, user = web_search.build_grounded_messages("Q?", TAVILY_PAYLOAD, "tavily")
+    system, user = web_search.bind_provider("tavily").build_grounded_messages(
+        "Q?", TAVILY_PAYLOAD
+    )
     assert "ONLY the web search results" in system
     assert "Question: Q?" in user
     assert "Tavily's own summary: A short answer." in user
@@ -132,7 +136,9 @@ def test_build_grounded_messages_tavily_includes_summary():
 
 
 def test_build_grounded_messages_parallel_has_no_summary():
-    _, user = web_search.build_grounded_messages("Q?", PARALLEL_PAYLOAD, "parallel")
+    _, user = web_search.bind_provider("parallel").build_grounded_messages(
+        "Q?", PARALLEL_PAYLOAD
+    )
     assert "own summary" not in user
     assert "https://p.example" in user
 
@@ -143,3 +149,50 @@ def test_grounded_summary_text_is_provider_specific():
     )
     assert web_search.get_provider("parallel").grounded_summary_text(PARALLEL_PAYLOAD) == ""
     assert web_search.get_provider("glm").grounded_summary_text(GLM_PAYLOAD) == ""
+
+
+# --------------------------------------------------------------------------- #
+# Bound provider (provider + its options, bound once at the boundary)
+# --------------------------------------------------------------------------- #
+def test_bind_provider_wraps_registered_provider():
+    bound = web_search.bind_provider("parallel", approach="sdk")
+    assert bound.name == "parallel"
+    assert bound.approach == "sdk"
+    assert bound.provider is web_search.get_provider("parallel")
+
+
+def test_bind_provider_unknown_name_raises():
+    with pytest.raises(ValueError):
+        web_search.bind_provider("bogus")
+
+
+def test_bound_provider_search_applies_call_overrides(monkeypatch):
+    bound = web_search.bind_provider("tavily", time_range="week", max_results=3)
+    captured = {}
+
+    def fake_search(prompt, **kwargs):
+        captured["prompt"] = prompt
+        captured.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(bound.provider, "search", fake_search)
+    bound.search("Q?", time_range=None, max_results=7)
+    assert captured["prompt"] == "Q?"
+    assert captured["approach"] == "requests"
+    assert captured["time_range"] == "week"  # bound value kept when not overridden
+    assert captured["max_results"] == 7      # per-call override wins
+
+
+def test_bound_provider_as_tool_result_forwards_tavily_answer():
+    parsed = json.loads(
+        web_search.bind_provider("tavily").as_tool_result(TAVILY_PAYLOAD)
+    )
+    assert parsed["answer"] == "A short answer."
+    assert parsed["results"][0]["title"] == "T"
+
+
+def test_bound_provider_as_tool_result_omits_answer_for_parallel():
+    parsed = json.loads(
+        web_search.bind_provider("parallel").as_tool_result(PARALLEL_PAYLOAD)
+    )
+    assert "answer" not in parsed

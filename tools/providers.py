@@ -63,7 +63,7 @@ class WebSearchProvider(ABC):
         """Run one search and return the provider's native payload.
 
         Every provider accepts the whole shared option set and ignores the knobs
-        it does not use, so ``web_search.search_web`` can forward them verbatim.
+        it does not use, so ``web_search.BoundProvider.search`` forwards them.
         ``approach`` selects the provider-local implementation (``"requests"``
         or ``"sdk"``); ``max_results`` falls back to ``default_max_results``.
         """
@@ -105,7 +105,7 @@ class WebSearchProvider(ABC):
     ) -> str:
         """Return the provider-specific option line for the search banner.
 
-        ``run_provider_search`` prints this line under the ``Searching ...``
+        ``BoundProvider.run_search`` prints this line under the ``Searching ...``
         heading (Tavily's time range/topic, Parallel's mode/after_date/live).
         Returning ``""`` omits the line.
         """
