@@ -71,7 +71,7 @@ def test_search_first_uses_shared_runner_and_normalized_messages():
     )
     search = _SearchProvider()
 
-    answer = grounded_runner.GroundedAnswerRunner(llm, search).search_first("Rate?")
+    answer = grounded_runner.LlmSearchRunner(llm, search).search_first("Rate?")
 
     assert answer.text == "Grounded answer [1]."
     assert search.searches == ["Rate?"]
@@ -102,7 +102,7 @@ def test_tool_call_uses_llm_adapter_chat_callable():
         chat_turn=lambda *_args, **_kwargs: replies.pop(0),
     )
 
-    answer = grounded_runner.GroundedAnswerRunner(llm, search).tool_call("Rate?")
+    answer = grounded_runner.LlmSearchRunner(llm, search).tool_call("Rate?")
 
     assert answer.text == "Grounded answer."
     assert search.searches == ["fed"]

@@ -11,7 +11,7 @@ from .llm_providers import LlmProvider
 from .models import LlmAnswer, SearchResponse
 
 
-class GroundedAnswerRunner:
+class LlmSearchRunner:
     """Run a bound LLM against a bound external web-search provider."""
 
     def __init__(self, llm: LlmProvider, search_provider):

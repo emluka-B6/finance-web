@@ -323,7 +323,7 @@ def approach_native_sdk(prompt: str) -> None:
 def _grounded_requests(prompt: str, provider) -> None:
     """Search the bound provider (requests), then a grounded Z.ai answer."""
     print(f"\nAsking Z.ai ({_model()})...")
-    answer = grounded_runner.GroundedAnswerRunner(
+    answer = grounded_runner.LlmSearchRunner(
         build_llm("requests"), provider
     ).search_first(prompt)
     print("\n--- Z.ai answer ---")
@@ -333,7 +333,7 @@ def _grounded_requests(prompt: str, provider) -> None:
 def _grounded_sdk(prompt: str, provider) -> None:
     """Search the bound provider (SDK), then answer grounded via the Z.ai SDK."""
     print(f"\nAsking Z.ai ({_model()}) via SDK...")
-    answer = grounded_runner.GroundedAnswerRunner(
+    answer = grounded_runner.LlmSearchRunner(
         build_llm("sdk"), provider
     ).search_first(prompt)
     print("\n--- Z.ai answer ---")
@@ -360,7 +360,7 @@ def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     (``tool_call.run_tool_call``), backed by the bound external provider. The
     ``chat`` callable is Z.ai's own HTTP/SDK chat, matching the bound approach.
     """
-    grounded_runner.GroundedAnswerRunner(
+    grounded_runner.LlmSearchRunner(
         build_llm(provider.approach), provider
     ).print_tool_call(prompt, max_searches=max_searches)
 

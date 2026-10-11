@@ -395,7 +395,7 @@ def approach_none_sdk(prompt: str) -> None:
 def _grounded_requests(prompt: str, provider) -> None:
     """Search the bound provider (requests), then a grounded OpenAI answer."""
     print(f"\nAsking OpenAI ({_model()})...")
-    answer = grounded_runner.GroundedAnswerRunner(
+    answer = grounded_runner.LlmSearchRunner(
         build_llm("requests"), provider
     ).search_first(prompt)
     print("\n--- OpenAI answer ---")
@@ -405,7 +405,7 @@ def _grounded_requests(prompt: str, provider) -> None:
 def _grounded_sdk(prompt: str, provider) -> None:
     """Search the bound provider (SDK), then answer grounded via the OpenAI SDK."""
     print(f"\nAsking OpenAI ({_model()}) via SDK...")
-    answer = grounded_runner.GroundedAnswerRunner(
+    answer = grounded_runner.LlmSearchRunner(
         build_llm("sdk"), provider
     ).search_first(prompt)
     print("\n--- OpenAI answer ---")
@@ -433,7 +433,7 @@ def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     ``chat`` callable is OpenAI Chat Completions (HTTP or SDK), matching the
     bound approach.
     """
-    grounded_runner.GroundedAnswerRunner(
+    grounded_runner.LlmSearchRunner(
         build_llm(provider.approach), provider
     ).print_tool_call(prompt, max_searches=max_searches)
 

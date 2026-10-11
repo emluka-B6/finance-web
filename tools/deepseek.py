@@ -161,7 +161,7 @@ def _run_grounded_approach(prompt: str, provider) -> None:
     The search-first mode: ``provider.run_search`` prints the banner, sources and
     usage, then the results ground the answer.
     """
-    runner = grounded_runner.GroundedAnswerRunner(build_llm(), provider)
+    runner = grounded_runner.LlmSearchRunner(build_llm(), provider)
     print(f"\nAsking DeepSeek ({_model()})...")
     answer = runner.search_first(prompt)
     print("\n--- DeepSeek answer ---")
@@ -175,7 +175,7 @@ def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     (``tool_call.run_tool_call``), which reuses ``_post_chat`` and prints the
     per-search banner, sources and usage.
     """
-    grounded_runner.GroundedAnswerRunner(build_llm(), provider).print_tool_call(
+    grounded_runner.LlmSearchRunner(build_llm(), provider).print_tool_call(
         prompt, max_searches=max_searches
     )
 
