@@ -274,6 +274,14 @@ def run_tool_call(
     bound web-search provider (see ``tools/web_search.py``) the driver searches
     through, so the provider name and its options are not threaded separately.
     """
+    print_tool_call_start(name, model, provider, max_searches)
+    answer = answer_with_tool_call(prompt, chat, provider, max_searches=max_searches)
+    print_tool_call_result(name, answer)
+    return answer
+
+
+def print_tool_call_start(name: str, model: str, provider, max_searches: int) -> None:
+    """Print the standard tool-call heading before executing the exchange."""
     search_format.print_banner(
         f"Approach: {provider.approach}-tool-call "
         f"({provider.name} {provider.approach}, LLM-driven)"
@@ -282,7 +290,9 @@ def run_tool_call(
         f"\nAsking {name} ({model}) with a web_search tool "
         f"(up to {max(1, max_searches)} search(es))..."
     )
-    answer = answer_with_tool_call(prompt, chat, provider, max_searches=max_searches)
+
+
+def print_tool_call_result(name: str, answer: str) -> None:
+    """Print the standard final answer block for tool-call mode."""
     print(f"\n--- {name} answer ---")
     print(answer)
-    return answer

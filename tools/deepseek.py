@@ -80,11 +80,15 @@ from dotenv import load_dotenv
 # module as ``tools.deepseek`` from the project root needs the fallback below.
 try:  # ``python tools/deepseek.py``
     import common
+    import grounded_runner
+    import llm_providers
     import llm_chat
     import tool_call
     import web_search
 except ImportError:  # ``import tools.deepseek``
     from tools import common
+    from tools import grounded_runner
+    from tools import llm_providers
     from tools import llm_chat
     from tools import tool_call
     from tools import web_search
@@ -133,6 +137,19 @@ def deepseek_answer_requests(
     return llm_chat.chat_content(data)
 
 
+def _answer_messages(messages: list) -> str:
+    """Answer pre-built grounded messages through DeepSeek chat."""
+    data = llm_chat.chat_completions(
+        DEEPSEEK_CHAT_URL,
+        DEEPSEEK_API_KEY,
+        DEEPSEEK_MODEL,
+        messages,
+        name="DeepSeek",
+        api_key_name="DEEPSEEK_API_KEY",
+    )
+    return llm_chat.chat_content(data)
+
+
 # --------------------------------------------------------------------------- #
 # DeepSeek chat turn (the ``chat`` callable for the shared tool-call driver)
 # --------------------------------------------------------------------------- #
@@ -155,6 +172,16 @@ def _post_chat(messages: list, tools=None, tool_choice=None) -> dict:
     )
 
 
+def build_llm() -> llm_providers.LlmProvider:
+    """Bind DeepSeek transport details behind the shared LLM interface."""
+    return llm_providers.LlmProvider(
+        name="DeepSeek",
+        model=DEEPSEEK_MODEL,
+        answer_messages=_answer_messages,
+        chat_turn=_post_chat,
+    )
+
+
 
 # --------------------------------------------------------------------------- #
 # Approach runners (search-first vs model-driven)
@@ -165,11 +192,11 @@ def _run_grounded_approach(prompt: str, provider) -> None:
     The search-first mode: ``provider.run_search`` prints the banner, sources and
     usage, then the results ground the answer.
     """
-    search_payload = provider.run_search(prompt)
+    runner = grounded_runner.GroundedAnswerRunner(build_llm(), provider)
     print(f"\nAsking DeepSeek ({DEEPSEEK_MODEL})...")
-    answer = deepseek_answer_requests(prompt, search_payload, provider)
+    answer = runner.search_first(prompt)
     print("\n--- DeepSeek answer ---")
-    print(answer)
+    print(answer.text)
 
 
 def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
@@ -179,13 +206,8 @@ def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     (``tool_call.run_tool_call``), which reuses ``_post_chat`` and prints the
     per-search banner, sources and usage.
     """
-    tool_call.run_tool_call(
-        prompt,
-        _post_chat,
-        "DeepSeek",
-        DEEPSEEK_MODEL,
-        provider,
-        max_searches=max_searches,
+    grounded_runner.GroundedAnswerRunner(build_llm(), provider).print_tool_call(
+        prompt, max_searches=max_searches
     )
 
 

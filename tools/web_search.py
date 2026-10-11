@@ -50,6 +50,11 @@ SDK (see the notes in those modules).
 
 import json
 
+try:
+    from .models import SearchOptions, SearchResponse, SearchResult
+except ImportError:  # ``python tools/deepseek.py`` / ``python tools/glm.py``
+    from models import SearchOptions, SearchResponse, SearchResult
+
 # Provider search lives in its own module so it can be reused, and run on its
 # own, without this wrapper. This module is a library (no CLI of its own), but
 # running ``python tools/deepseek.py``/``python tools/glm.py`` puts ``tools/``
@@ -176,10 +181,45 @@ class BoundProvider:
         self.live = live
         self.location = location
 
+    @property
+    def options(self) -> SearchOptions:
+        """Return the selected CLI options as one immutable domain object.
+
+        Existing attributes stay available during the incremental migration, but
+        new orchestration code can inspect this value instead of depending on a
+        growing set of provider-specific fields.
+        """
+        return SearchOptions(
+            max_results=self.max_results,
+            queries=tuple(normalise_queries(self.queries)),
+            time_range=self.time_range,
+            topic=self.topic,
+            mode=self.mode,
+            after_date=self.after_date,
+            live=self.live,
+            location=self.location,
+        )
+
     # -- provider-specific work, forwarded to the wrapped provider --------- #
     def to_sources(self, search_payload: dict) -> list:
         """Map a native payload onto the shared title/date/url/text shape."""
         return self.provider.to_sources(search_payload)
+
+    def to_response(self, search_payload: dict) -> SearchResponse:
+        """Normalize a native provider payload at the integration boundary."""
+        return SearchResponse(
+            results=tuple(
+                SearchResult(
+                    title=source.get("title", ""),
+                    url=source.get("url", ""),
+                    text=source.get("text", ""),
+                    date=source.get("date"),
+                )
+                for source in self.to_sources(search_payload)
+            ),
+            answer=self.answer_text(search_payload),
+            raw_payload=search_payload,
+        )
 
     def answer_text(self, search_payload: dict):
         """Return the provider's own short answer, or ``None``."""
@@ -248,6 +288,23 @@ class BoundProvider:
             result["answer"] = answer
         return json.dumps(result, ensure_ascii=False)
 
+    def as_tool_result_from_response(self, response: SearchResponse) -> str:
+        """Serialize normalized output for a function-tool ``tool`` message."""
+        result = {
+            "results": [
+                {
+                    "title": item.title,
+                    "date": item.date,
+                    "url": item.url,
+                    "text": item.text,
+                }
+                for item in response.results
+            ]
+        }
+        if response.answer:
+            result["answer"] = response.answer
+        return json.dumps(result, ensure_ascii=False)
+
     def run_search(
         self,
         prompt: str,
@@ -277,6 +334,24 @@ class BoundProvider:
         self.print_results(search_payload)
         self.provider.usage(search_payload)
         return search_payload
+
+    def run_search_response(
+        self,
+        prompt: str,
+        *,
+        chat_label: str = "chat",
+        time_range=None,
+        max_results=None,
+    ) -> SearchResponse:
+        """Search and return normalized output while preserving CLI rendering."""
+        return self.to_response(
+            self.run_search(
+                prompt,
+                chat_label=chat_label,
+                time_range=time_range,
+                max_results=max_results,
+            )
+        )
 
     def build_grounded_messages(self, prompt: str, search_payload: dict) -> tuple:
         """Build the ``system``/``user`` messages that ground the answer.
@@ -309,6 +384,34 @@ class BoundProvider:
             f"Web search results:\n{context}"
         )
         return system, user
+
+    def build_grounded_messages_from_response(
+        self, prompt: str, response: SearchResponse
+    ) -> list:
+        """Build messages from normalized output, independent of payload keys."""
+        context = "\n\n".join(
+            f"[{i + 1}] {result.title}\n{result.url}\n{result.text}"
+            for i, result in enumerate(response.results)
+        )
+        provider_summary = (
+            f"{self.name.title()}'s own summary: {response.answer}\n\n"
+            if response.answer
+            else ""
+        )
+        system = (
+            "You are a helpful assistant. Answer the user's question using ONLY the "
+            "web search results provided below. Cite sources by their [number] when "
+            "you use them. If the results do not contain the answer, say so."
+        )
+        user = (
+            f"Question: {prompt}\n\n"
+            f"{provider_summary}"
+            f"Web search results:\n{context}"
+        )
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
 
     def grounded_messages(
         self, prompt: str, *, time_range=None, max_results=None

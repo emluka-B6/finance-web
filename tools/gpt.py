@@ -100,6 +100,8 @@ from dotenv import load_dotenv
 # import resolves; importing this module as ``tools.gpt`` needs the fallback.
 try:  # ``python tools/gpt.py``
     import common
+    import grounded_runner
+    import llm_providers
     import llm_chat
     import openai_responses
     import search_format
@@ -107,6 +109,8 @@ try:  # ``python tools/gpt.py``
     import web_search
 except ImportError:  # ``import tools.gpt``
     from tools import common
+    from tools import grounded_runner
+    from tools import llm_providers
     from tools import llm_chat
     from tools import openai_responses
     from tools import search_format
@@ -318,6 +322,37 @@ def _chat_sdk(messages, tools=None, tool_choice=None) -> dict:
     return response.choices[0].message.model_dump()
 
 
+def _answer_messages_requests(messages: list) -> str:
+    """Answer grounded messages through the Responses API over HTTP."""
+    return openai_responses.extract_response_text(openai_response_requests(messages))
+
+
+def _answer_messages_sdk(messages: list) -> str:
+    """Answer grounded messages through the Responses API SDK path."""
+    return openai_responses.extract_response_text(openai_response_sdk(messages))
+
+
+def build_llm(approach: str) -> llm_providers.LlmProvider:
+    """Bind the chosen OpenAI transport behind the shared LLM interface."""
+    if approach == "requests":
+        return llm_providers.LlmProvider(
+            name="OpenAI",
+            model=OPENAI_MODEL,
+            answer_messages=_answer_messages_requests,
+            chat_turn=_chat_requests,
+            supports_native_search=True,
+        )
+    if approach == "sdk":
+        return llm_providers.LlmProvider(
+            name="OpenAI",
+            model=OPENAI_MODEL,
+            answer_messages=_answer_messages_sdk,
+            chat_turn=_chat_sdk,
+            supports_native_search=True,
+        )
+    raise ValueError(f"Unknown approach: {approach!r}")
+
+
 # --------------------------------------------------------------------------- #
 # Native grounding: OpenAI's own web_search tool
 # --------------------------------------------------------------------------- #
@@ -366,20 +401,22 @@ def approach_none_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 def _grounded_requests(prompt: str, provider) -> None:
     """Search the bound provider (requests), then a grounded OpenAI answer."""
-    messages = provider.grounded_messages(prompt)
     print(f"\nAsking OpenAI ({OPENAI_MODEL})...")
-    data = openai_response_requests(messages)
+    answer = grounded_runner.GroundedAnswerRunner(
+        build_llm("requests"), provider
+    ).search_first(prompt)
     print("\n--- OpenAI answer ---")
-    print(openai_responses.extract_response_text(data))
+    print(answer.text)
 
 
 def _grounded_sdk(prompt: str, provider) -> None:
     """Search the bound provider (SDK), then answer grounded via the OpenAI SDK."""
-    messages = provider.grounded_messages(prompt)
     print(f"\nAsking OpenAI ({OPENAI_MODEL}) via SDK...")
-    data = openai_response_sdk(messages)
+    answer = grounded_runner.GroundedAnswerRunner(
+        build_llm("sdk"), provider
+    ).search_first(prompt)
     print("\n--- OpenAI answer ---")
-    print(openai_responses.extract_response_text(data))
+    print(answer.text)
 
 
 # --------------------------------------------------------------------------- #
@@ -403,15 +440,9 @@ def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     ``chat`` callable is OpenAI Chat Completions (HTTP or SDK), matching the
     bound approach.
     """
-    chat = _chat_requests if provider.approach == "requests" else _chat_sdk
-    tool_call.run_tool_call(
-        prompt,
-        chat,
-        "OpenAI",
-        OPENAI_MODEL,
-        provider,
-        max_searches=max_searches,
-    )
+    grounded_runner.GroundedAnswerRunner(
+        build_llm(provider.approach), provider
+    ).print_tool_call(prompt, max_searches=max_searches)
 
 
 # --------------------------------------------------------------------------- #
@@ -516,6 +547,14 @@ def parse_arguments() -> argparse.Namespace:
         "tool over Chat Completions, backed by the external --web-provider: the "
         "prompt goes straight to the model (needs a non-native provider)",
     )
+    parser.add_argument(
+        "--max-searches",
+        type=int,
+        default=1,
+        help="With --tool-call, how many provider searches the model may run "
+        "before it must answer (default: %(default)s)",
+    )
+    web_search.add_search_option_arguments(parser)
     return parser.parse_args()
 
 
@@ -525,7 +564,12 @@ def main() -> int:
         "requests-chat": approach_requests_chat,
         "sdk-chat": approach_sdk_chat,
     }
-    options = {"web_provider": args.web_provider, "tool_call": args.tool_call}
+    options = {
+        "web_provider": args.web_provider,
+        "tool_call": args.tool_call,
+        "max_searches": args.max_searches,
+        **web_search.search_option_values(args),
+    }
 
     approaches[args.approach](args.prompt, **options)
     return 0

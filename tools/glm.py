@@ -85,14 +85,18 @@ from dotenv import load_dotenv
 # imports resolve; importing this module as ``tools.glm`` needs the fallback.
 try:  # ``python tools/glm.py``
     import common
+    import grounded_runner
     import glm_search
+    import llm_providers
     import llm_chat
     import search_format
     import tool_call
     import web_search
 except ImportError:  # ``import tools.glm``
     from tools import common
+    from tools import grounded_runner
     from tools import glm_search
+    from tools import llm_providers
     from tools import llm_chat
     from tools import search_format
     from tools import tool_call
@@ -247,6 +251,37 @@ def _chat_sdk(messages, tools=None, tool_choice=None) -> dict:
     return _adjust_tool_call(response.choices[0].message)
 
 
+def _answer_messages_requests(messages: list) -> str:
+    """Answer grounded messages through Z.ai's HTTP chat implementation."""
+    return llm_chat.chat_content(zai_chat_requests(messages))
+
+
+def _answer_messages_sdk(messages: list) -> str:
+    """Answer grounded messages through Z.ai's SDK chat implementation."""
+    return zai_chat_sdk(messages).choices[0].message.content
+
+
+def build_llm(approach: str) -> llm_providers.LlmProvider:
+    """Bind the chosen Z.ai transport behind the shared LLM interface."""
+    if approach == "requests":
+        return llm_providers.LlmProvider(
+            name="Z.ai",
+            model=ZAI_MODEL,
+            answer_messages=_answer_messages_requests,
+            chat_turn=_chat_requests,
+            supports_native_search=True,
+        )
+    if approach == "sdk":
+        return llm_providers.LlmProvider(
+            name="Z.ai",
+            model=ZAI_MODEL,
+            answer_messages=_answer_messages_sdk,
+            chat_turn=_chat_sdk,
+            supports_native_search=True,
+        )
+    raise ValueError(f"Unknown approach: {approach!r}")
+
+
 # --------------------------------------------------------------------------- #
 # Native grounding: Z.ai's own web_search chat tool
 # --------------------------------------------------------------------------- #
@@ -289,20 +324,22 @@ def approach_native_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 def _grounded_requests(prompt: str, provider) -> None:
     """Search the bound provider (requests), then a grounded Z.ai answer."""
-    messages = provider.grounded_messages(prompt)
     print(f"\nAsking Z.ai ({ZAI_MODEL})...")
-    data = zai_chat_requests(messages)
+    answer = grounded_runner.GroundedAnswerRunner(
+        build_llm("requests"), provider
+    ).search_first(prompt)
     print("\n--- Z.ai answer ---")
-    print(llm_chat.chat_content(data))
+    print(answer.text)
 
 
 def _grounded_sdk(prompt: str, provider) -> None:
     """Search the bound provider (SDK), then answer grounded via the Z.ai SDK."""
-    messages = provider.grounded_messages(prompt)
     print(f"\nAsking Z.ai ({ZAI_MODEL}) via SDK...")
-    response = zai_chat_sdk(messages)
+    answer = grounded_runner.GroundedAnswerRunner(
+        build_llm("sdk"), provider
+    ).search_first(prompt)
     print("\n--- Z.ai answer ---")
-    print(response.choices[0].message.content)
+    print(answer.text)
 
 
 # --------------------------------------------------------------------------- #
@@ -325,15 +362,9 @@ def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
     (``tool_call.run_tool_call``), backed by the bound external provider. The
     ``chat`` callable is Z.ai's own HTTP/SDK chat, matching the bound approach.
     """
-    chat = _chat_requests if provider.approach == "requests" else _chat_sdk
-    tool_call.run_tool_call(
-        prompt,
-        chat,
-        "Z.ai",
-        ZAI_MODEL,
-        provider,
-        max_searches=max_searches,
-    )
+    grounded_runner.GroundedAnswerRunner(
+        build_llm(provider.approach), provider
+    ).print_tool_call(prompt, max_searches=max_searches)
 
 
 # --------------------------------------------------------------------------- #

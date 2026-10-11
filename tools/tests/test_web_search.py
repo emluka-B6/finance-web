@@ -161,6 +161,20 @@ def test_bind_provider_wraps_registered_provider():
     assert bound.provider is web_search.get_provider("parallel")
 
 
+def test_bound_provider_exposes_immutable_normalized_options():
+    bound = web_search.bind_provider(
+        "parallel",
+        max_results=3,
+        queries="fed rate, fomc decision",
+        time_range="week",
+        live=True,
+    )
+    assert bound.options.max_results == 3
+    assert bound.options.queries == ("fed rate", "fomc decision")
+    assert bound.options.time_range == "week"
+    assert bound.options.live is True
+
+
 def test_bind_provider_unknown_name_raises():
     with pytest.raises(ValueError):
         web_search.bind_provider("bogus")
@@ -196,3 +210,13 @@ def test_bound_provider_as_tool_result_omits_answer_for_parallel():
         web_search.bind_provider("parallel").as_tool_result(PARALLEL_PAYLOAD)
     )
     assert "answer" not in parsed
+
+
+def test_bound_provider_builds_normalized_messages_from_response():
+    response = web_search.bind_provider("tavily").to_response(TAVILY_PAYLOAD)
+    messages = web_search.bind_provider("tavily").build_grounded_messages_from_response(
+        "Q?", response
+    )
+    assert messages[0]["role"] == "system"
+    assert "Tavily's own summary: A short answer." in messages[1]["content"]
+    assert "https://t.example" in messages[1]["content"]
