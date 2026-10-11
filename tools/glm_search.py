@@ -33,10 +33,8 @@ Usage::
 """
 
 import argparse
-import os
 
 import requests
-from dotenv import load_dotenv
 
 # Shared result formatting, so this tool prints sources the same way as
 # ``tools/tavily_search.py``, ``tools/parallel_search.py`` and
@@ -52,10 +50,6 @@ except ImportError:  # ``import tools.glm_search``
     from tools import providers
     from tools import search_format
 
-# Load .env into os.environ before reading keys, mirroring server/app.py.
-load_dotenv()
-
-ZAI_API_KEY = os.environ.get("ZAI_API_KEY", "")
 ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
 ZAI_WEB_SEARCH_URL = f"{ZAI_BASE_URL}/web_search"
 
@@ -78,7 +72,7 @@ def _get_zai_client():
     """
     return common.build_sdk_client(
         "zai", "ZaiClient", "zai-sdk",
-        ZAI_API_KEY, "ZAI_API_KEY",
+        common.environment_value("ZAI_API_KEY"), "ZAI_API_KEY",
     )
 
 
@@ -202,13 +196,14 @@ def zai_web_search_api_requests(
     token and the ``search-prime`` engine. It returns raw structured results
     under ``search_result`` instead of an LLM-generated answer.
     """
-    if not ZAI_API_KEY:
+    api_key = common.environment_value("ZAI_API_KEY")
+    if not api_key:
         raise RuntimeError("ZAI_API_KEY is not set. Add it to .env first.")
 
     response = requests.post(
         ZAI_WEB_SEARCH_URL,
         headers={
-            "Authorization": f"Bearer {ZAI_API_KEY}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
         json={
@@ -339,6 +334,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def main() -> int:
+    common.load_environment()
     args = parse_arguments()
     print()
     run_search(args.prompt, approach=args.approach, max_results=args.max_results)

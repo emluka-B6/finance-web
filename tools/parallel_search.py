@@ -37,10 +37,8 @@ Usage::
 
 import argparse
 import datetime
-import os
 
 import requests
-from dotenv import load_dotenv
 
 # Shared result formatting, so this tool prints sources the same way as
 # ``tools/tavily_search.py`` and ``tools/deepseek.py``. Running
@@ -56,10 +54,6 @@ except ImportError:  # ``import tools.parallel_search``
     from tools import providers
     from tools import search_format
 
-# Load .env into os.environ before reading keys, mirroring server/app.py.
-load_dotenv()
-
-PARALLEL_API_KEY = os.environ.get("PARALLEL_API_KEY", "")
 PARALLEL_SEARCH_URL = "https://api.parallel.ai/v1/search"
 
 # Search modes, ordered by latency and cost. "fast" (~700ms) is Parallel's
@@ -93,7 +87,7 @@ def _get_parallel_client():
     """Build a ``Parallel`` client, with a hint if the SDK isn't installed."""
     return common.build_sdk_client(
         "parallel", "Parallel", "parallel-web",
-        PARALLEL_API_KEY, "PARALLEL_API_KEY",
+        common.environment_value("PARALLEL_API_KEY"), "PARALLEL_API_KEY",
     )
 
 
@@ -265,13 +259,14 @@ def parallel_search_requests(
     The timeout is generous because ``advanced`` mode plus a live fetch can take
     close to a minute.
     """
-    if not PARALLEL_API_KEY:
+    api_key = common.environment_value("PARALLEL_API_KEY")
+    if not api_key:
         raise RuntimeError("PARALLEL_API_KEY is not set. Add it to .env first.")
 
     response = requests.post(
         PARALLEL_SEARCH_URL,
         headers={
-            "x-api-key": PARALLEL_API_KEY,
+            "x-api-key": api_key,
             "Content-Type": "application/json",
         },
         json=build_payload(
@@ -522,6 +517,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def main() -> int:
+    common.load_environment()
     args = parse_arguments()
     after_date = args.after_date
     if after_date is None and args.news is not None:

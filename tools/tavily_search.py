@@ -28,10 +28,7 @@ Usage::
 """
 
 import argparse
-import os
-
 import requests
-from dotenv import load_dotenv
 
 # Shared result formatting, so this tool prints sources the same way as
 # ``tools/parallel_search.py`` and ``tools/deepseek.py``. Running
@@ -47,10 +44,6 @@ except ImportError:  # ``import tools.tavily_search``
     from tools import providers
     from tools import search_format
 
-# Load .env into os.environ before reading keys, mirroring server/app.py.
-load_dotenv()
-
-TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "")
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 
 # A question that only live web results can answer.
@@ -64,7 +57,7 @@ def _get_tavily_client():
     """Build a ``TavilyClient``, with a helpful hint if the SDK isn't installed."""
     return common.build_sdk_client(
         "tavily", "TavilyClient", "tavily-python",
-        TAVILY_API_KEY, "TAVILY_API_KEY",
+        common.environment_value("TAVILY_API_KEY"), "TAVILY_API_KEY",
     )
 
 
@@ -134,7 +127,8 @@ def tavily_search_requests(
     here (``week``/``news``) preserve the standalone CLI's historical behaviour;
     the shared ``tools/web_search.py`` path passes its own values instead.
     """
-    if not TAVILY_API_KEY:
+    api_key = common.environment_value("TAVILY_API_KEY")
+    if not api_key:
         raise RuntimeError("TAVILY_API_KEY is not set. Add it to .env first.")
 
     body = {
@@ -151,7 +145,7 @@ def tavily_search_requests(
 
     response = requests.post(
         TAVILY_SEARCH_URL,
-        headers={"Authorization": f"Bearer {TAVILY_API_KEY}"},
+        headers={"Authorization": f"Bearer {api_key}"},
         json=body,
         timeout=60,
     )
@@ -354,6 +348,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def main() -> int:
+    common.load_environment()
     args = parse_arguments()
     time_range = None if args.time_range == "none" else args.time_range
     print()

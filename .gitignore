@@ -222,6 +222,8 @@ __marimo__/
 server/instance/
 server/cache/
 server/flask_session/
+flask_session/
+cache/
 
 # Windows metadata
 *:Zone.Identifier

@@ -15,12 +15,39 @@ wrapper can import it without an import cycle.
 """
 
 import importlib
+import os
+from pathlib import Path
 
 # The question every tool defaults to, so providers can be compared directly.
 DEFAULT_PROMPT = (
     "What is the current Fed interest rate, and when was it last changed? "
     "Provide only the date of the last change and the rate value."
 )
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_environment() -> None:
+    """Load the project ``.env`` only at an executable entry point.
+
+    Tool modules are also imported by tests and by other application modules.
+    Loading environment files at import time makes that import observable and
+    freezes configuration too early, so callers explicitly opt in through their
+    CLI ``main`` functions instead.
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError as exc:  # pragma: no cover - dependency is installed in CI
+        raise SystemExit(
+            "The 'python-dotenv' package is not installed. "
+            "Install it with: pip install python-dotenv"
+        ) from exc
+    load_dotenv(PROJECT_ROOT / ".env")
+
+
+def environment_value(name: str, default: str = "") -> str:
+    """Read one environment value at execution time, never at import time."""
+    return os.environ.get(name, default)
 
 
 def build_sdk_client(

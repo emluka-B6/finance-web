@@ -43,7 +43,7 @@ Environment variables (see the project ``.env``):
     PARALLEL_API_KEY  Parallel search API key (needed for ``--web-provider parallel``).
     ZAI_API_KEY       Z.ai API key (needed for ``--web-provider glm``).
     DEEPSEEK_API_KEY  DeepSeek API key.
-    DEEPSEEK_MODEL    Model name (default: ``deepseek-flash``).
+    DEEPSEEK_MODEL    Model name (default: ``deepseek-v4-pro``).
 
 Usage::
 
@@ -68,9 +68,6 @@ Usage::
 """
 
 import argparse
-import os
-
-from dotenv import load_dotenv
 
 # The provider registry, normalisation, console output and the shared tool-call
 # driver live in their own modules so they can be reused -- and run on their own
@@ -93,12 +90,8 @@ except ImportError:  # ``import tools.deepseek``
     from tools import tool_call
     from tools import web_search
 
-# Load .env into os.environ before reading keys, mirroring server/app.py.
-load_dotenv()
-
-DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions"
-DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-v4-pro")
+DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro"
 
 # Web-search providers selectable through ``--web-provider``; the registry and
 # the per-provider default result caps live in ``tools/web_search.py``, shared
@@ -111,38 +104,23 @@ DEFAULT_WEB_PROVIDER = web_search.DEFAULT_WEB_PROVIDER
 DEFAULT_PROMPT = common.DEFAULT_PROMPT
 
 
+def _api_key() -> str:
+    return common.environment_value("DEEPSEEK_API_KEY")
+
+
+def _model() -> str:
+    return common.environment_value("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL)
+
+
 # --------------------------------------------------------------------------- #
 # DeepSeek chat (requests)
 # --------------------------------------------------------------------------- #
-def deepseek_answer_requests(
-    prompt: str,
-    search_payload: dict,
-    provider,
-) -> str:
-    """Ask DeepSeek to answer ``prompt`` grounded in ``search_payload``."""
-    # The grounding instructions and context block are built by the bound
-    # provider, so Z.ai receives the exact same prompt (see ``tools/glm.py``).
-    system, user = provider.build_grounded_messages(prompt, search_payload)
-    data = llm_chat.chat_completions(
-        DEEPSEEK_CHAT_URL,
-        DEEPSEEK_API_KEY,
-        DEEPSEEK_MODEL,
-        [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        name="DeepSeek",
-        api_key_name="DEEPSEEK_API_KEY",
-    )
-    return llm_chat.chat_content(data)
-
-
 def _answer_messages(messages: list) -> str:
     """Answer pre-built grounded messages through DeepSeek chat."""
     data = llm_chat.chat_completions(
         DEEPSEEK_CHAT_URL,
-        DEEPSEEK_API_KEY,
-        DEEPSEEK_MODEL,
+        _api_key(),
+        _model(),
         messages,
         name="DeepSeek",
         api_key_name="DEEPSEEK_API_KEY",
@@ -162,8 +140,8 @@ def _post_chat(messages: list, tools=None, tool_choice=None) -> dict:
     """
     return llm_chat.chat_turn(
         DEEPSEEK_CHAT_URL,
-        DEEPSEEK_API_KEY,
-        DEEPSEEK_MODEL,
+        _api_key(),
+        _model(),
         messages,
         tools=tools,
         tool_choice=tool_choice,
@@ -176,7 +154,7 @@ def build_llm() -> llm_providers.LlmProvider:
     """Bind DeepSeek transport details behind the shared LLM interface."""
     return llm_providers.LlmProvider(
         name="DeepSeek",
-        model=DEEPSEEK_MODEL,
+        model=_model(),
         answer_messages=_answer_messages,
         chat_turn=_post_chat,
     )
@@ -193,7 +171,7 @@ def _run_grounded_approach(prompt: str, provider) -> None:
     usage, then the results ground the answer.
     """
     runner = grounded_runner.GroundedAnswerRunner(build_llm(), provider)
-    print(f"\nAsking DeepSeek ({DEEPSEEK_MODEL})...")
+    print(f"\nAsking DeepSeek ({_model()})...")
     answer = runner.search_first(prompt)
     print("\n--- DeepSeek answer ---")
     print(answer.text)
@@ -310,6 +288,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def main() -> int:
+    common.load_environment()
     args = parse_arguments()
     approaches = {
         "requests-chat": approach_requests_chat,

@@ -72,9 +72,6 @@ Usage::
 
 import argparse
 import json
-import os
-
-from dotenv import load_dotenv
 
 # The Z.ai API config and the standalone Web Search API live in their own
 # module so they can be reused -- and run on their own -- without this chat
@@ -102,15 +99,12 @@ except ImportError:  # ``import tools.glm``
     from tools import tool_call
     from tools import web_search
 
-# Load .env into os.environ before reading keys, mirroring server/app.py.
-load_dotenv()
-
-# The API key and base URL are shared with ``tools/glm_search.py``; the model
-# name is chat-only, so it stays here.
-ZAI_API_KEY = glm_search.ZAI_API_KEY
+# The base URL is shared with ``tools/glm_search.py``; credentials and the
+# model are resolved lazily so importing this module has no configuration side
+# effects.
 ZAI_BASE_URL = glm_search.ZAI_BASE_URL
 ZAI_CHAT_URL = f"{ZAI_BASE_URL}/chat/completions"
-ZAI_MODEL = os.environ.get("ZAI_MODEL", "glm-5.3-Flash")
+DEFAULT_ZAI_MODEL = "glm-5.3-Flash"
 
 # Grounding sources selectable through ``--web-provider``: Z.ai's own
 # ``web_search`` chat tool (``native``) or an external provider whose results
@@ -125,6 +119,14 @@ DEFAULT_WEB_PROVIDER = "native"
 
 # A question that benefits from live search grounding.
 DEFAULT_PROMPT = common.DEFAULT_PROMPT
+
+
+def _api_key() -> str:
+    return common.environment_value("ZAI_API_KEY")
+
+
+def _model() -> str:
+    return common.environment_value("ZAI_MODEL", DEFAULT_ZAI_MODEL)
 
 
 def _build_web_search_tool(query: str) -> dict:
@@ -160,8 +162,8 @@ def zai_chat_requests(
     """
     return llm_chat.chat_completions(
         ZAI_CHAT_URL,
-        ZAI_API_KEY,
-        ZAI_MODEL,
+        _api_key(),
+        _model(),
         messages,
         tools=tools,
         tool_choice=tool_choice,
@@ -187,7 +189,7 @@ def zai_chat_sdk(
         kwargs["tools"] = tools
         kwargs["tool_choice"] = tool_choice or "auto"
     return client.chat.completions.create(
-        model=ZAI_MODEL,
+        model=_model(),
         messages=messages,
         stream=False,
         **kwargs,
@@ -232,8 +234,8 @@ def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
     """
     return llm_chat.chat_turn(
         ZAI_CHAT_URL,
-        ZAI_API_KEY,
-        ZAI_MODEL,
+        _api_key(),
+        _model(),
         messages,
         tools=tools,
         tool_choice=tool_choice,
@@ -266,7 +268,7 @@ def build_llm(approach: str) -> llm_providers.LlmProvider:
     if approach == "requests":
         return llm_providers.LlmProvider(
             name="Z.ai",
-            model=ZAI_MODEL,
+            model=_model(),
             answer_messages=_answer_messages_requests,
             chat_turn=_chat_requests,
             supports_native_search=True,
@@ -274,7 +276,7 @@ def build_llm(approach: str) -> llm_providers.LlmProvider:
     if approach == "sdk":
         return llm_providers.LlmProvider(
             name="Z.ai",
-            model=ZAI_MODEL,
+            model=_model(),
             answer_messages=_answer_messages_sdk,
             chat_turn=_chat_sdk,
             supports_native_search=True,
@@ -287,7 +289,7 @@ def build_llm(approach: str) -> llm_providers.LlmProvider:
 # --------------------------------------------------------------------------- #
 def approach_native_requests(prompt: str) -> None:
     """Web Search in Chat (Z.ai's own tool), via raw HTTP."""
-    print(f"\nAsking Z.ai ({ZAI_MODEL}) with web search for: {prompt!r}")
+    print(f"\nAsking Z.ai ({_model()}) with web search for: {prompt!r}")
     data = zai_chat_requests(
         [{"role": "user", "content": prompt}],
         tools=[_build_web_search_tool(prompt)],
@@ -304,7 +306,7 @@ def approach_native_requests(prompt: str) -> None:
 
 def approach_native_sdk(prompt: str) -> None:
     """Web Search in Chat (Z.ai's own tool), via the official Z.ai SDK."""
-    print(f"\nAsking Z.ai ({ZAI_MODEL}) with the web_search tool via SDK...")
+    print(f"\nAsking Z.ai ({_model()}) with the web_search tool via SDK...")
     response = zai_chat_sdk(
         [{"role": "user", "content": prompt}],
         tools=[_build_web_search_tool(prompt)],
@@ -324,7 +326,7 @@ def approach_native_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 def _grounded_requests(prompt: str, provider) -> None:
     """Search the bound provider (requests), then a grounded Z.ai answer."""
-    print(f"\nAsking Z.ai ({ZAI_MODEL})...")
+    print(f"\nAsking Z.ai ({_model()})...")
     answer = grounded_runner.GroundedAnswerRunner(
         build_llm("requests"), provider
     ).search_first(prompt)
@@ -334,7 +336,7 @@ def _grounded_requests(prompt: str, provider) -> None:
 
 def _grounded_sdk(prompt: str, provider) -> None:
     """Search the bound provider (SDK), then answer grounded via the Z.ai SDK."""
-    print(f"\nAsking Z.ai ({ZAI_MODEL}) via SDK...")
+    print(f"\nAsking Z.ai ({_model()}) via SDK...")
     answer = grounded_runner.GroundedAnswerRunner(
         build_llm("sdk"), provider
     ).search_first(prompt)
@@ -469,6 +471,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def main() -> int:
+    common.load_environment()
     args = parse_arguments()
     approaches = {
         "requests-chat": approach_requests_chat,
