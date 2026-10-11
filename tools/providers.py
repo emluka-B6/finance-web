@@ -118,11 +118,3 @@ class WebSearchProvider(ABC):
         ``answer`` is worth forwarding to the model.
         """
         return None
-
-    def grounded_summary_text(self, payload: dict) -> str:
-        """Return the labelled answer block for the grounding prompt, or ``""``.
-
-        Only Tavily has an LLM-generated answer to prepend to the grounded
-        context, so the default returns ``""``.
-        """
-        return ""

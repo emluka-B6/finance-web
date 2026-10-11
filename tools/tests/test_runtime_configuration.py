@@ -5,7 +5,7 @@ therefore be read when an API operation is executed, not frozen while a module
 is imported.
 """
 
-from tools import deepseek, glm, gpt, tavily_search
+from tools import common, deepseek, glm, gpt, tavily_search
 
 
 class _Response:
@@ -35,7 +35,7 @@ def test_openai_requests_read_current_key_and_model(monkeypatch):
 
     monkeypatch.setenv("OPENAI_API_KEY", "new-openai-key")
     monkeypatch.setenv("OPENAI_MODEL", "new-openai-model")
-    monkeypatch.setattr(gpt.requests, "post", fake_post)
+    monkeypatch.setattr(common.requests, "post", fake_post)
 
     gpt.openai_response_requests("hello")
 
@@ -52,7 +52,7 @@ def test_tavily_requests_read_current_key(monkeypatch):
         return _Response()
 
     monkeypatch.setenv("TAVILY_API_KEY", "new-tavily-key")
-    monkeypatch.setattr(tavily_search.requests, "post", fake_post)
+    monkeypatch.setattr(common.requests, "post", fake_post)
 
     tavily_search.tavily_search_requests("hello")
 

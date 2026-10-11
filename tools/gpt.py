@@ -90,8 +90,6 @@ import argparse
 import json
 from typing import Any, cast
 
-import requests
-
 if __package__ in (None, ""):  # Support ``python tools/gpt.py``.
     import sys
     from pathlib import Path
@@ -194,18 +192,16 @@ def openai_response_requests(
         # Return every source read by the tool, for citation diagnostics.
         body["include"] = ["web_search_call.action.sources"]
 
-    response = requests.post(
+    return common.post_json(
         OPENAI_RESPONSES_URL,
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
-        json=body,
+        body=body,
         timeout=REQUEST_TIMEOUT,
+        name="OpenAI",
     )
-    if not response.ok:
-        raise RuntimeError(f"OpenAI returned {response.status_code}: {response.text}")
-    return response.json()
 
 
 def openai_chat_plain_requests(prompt: str) -> str:

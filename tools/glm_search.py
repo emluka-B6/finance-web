@@ -34,8 +34,6 @@ Usage::
 
 import argparse
 
-import requests
-
 if __package__ in (None, ""):  # Support ``python tools/glm_search.py``.
     import sys
     from pathlib import Path
@@ -197,13 +195,13 @@ def zai_web_search_api_requests(
     if not api_key:
         raise RuntimeError("ZAI_API_KEY is not set. Add it to .env first.")
 
-    response = requests.post(
+    return common.post_json(
         ZAI_WEB_SEARCH_URL,
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
-        json={
+        body={
             # The standalone API uses the "search-prime" engine.
             "search_engine": "search-prime",
             "search_query": query,
@@ -211,10 +209,8 @@ def zai_web_search_api_requests(
             "count": max_results,
         },
         timeout=60,
+        name="Z.ai",
     )
-    if not response.ok:
-        raise RuntimeError(f"Z.ai returned {response.status_code}: {response.text}")
-    return response.json()
 
 
 def zai_web_search_api_sdk(
@@ -245,7 +241,7 @@ def search(
         return zai_web_search_api_requests(query, max_results=max_results)
     if approach == "sdk":
         return zai_web_search_api_sdk(query, max_results=max_results)
-    raise ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")
+    raise common.unknown_approach(approach)
 
 
 # --------------------------------------------------------------------------- #
@@ -317,7 +313,7 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument(
         "--approach",
-        choices=["requests", "sdk"],
+        choices=list(common.SEARCH_APPROACHES),
         default="requests",
         help="Z.ai implementation to exercise (default: %(default)s)",
     )

@@ -76,7 +76,7 @@ WEB_SEARCH_TOOL = {
 }
 
 # System prompt for tool-call mode, shared by every wrapper. The pre-search mode
-# keeps the grounded system/user pair from ``build_grounded_messages`` instead.
+# keeps the grounded system/user pair from ``build_grounded_messages_from_response``.
 TOOL_CALL_SYSTEM_PROMPT = (
     "You are a helpful assistant with access to a web_search tool for current "
     "information. Call it to find what you need, then answer using the results "
@@ -207,8 +207,9 @@ def answer_with_tool_call(
         # bound provider falls back to its own values for anything it omits.
         arguments = tool_call_arguments(tool_call)
 
-        # ``provider.run_search`` prints the per-call banner, sources and usage.
-        search_payload = provider.run_search(
+        # ``provider.run_search_response`` prints the per-call banner, sources and
+        # usage, then normalises the payload for the ``tool`` message.
+        response = provider.run_search_response(
             arguments.get("query") or prompt,
             time_range=arguments.get("time_range"),
             max_results=arguments.get("max_results"),
@@ -217,7 +218,7 @@ def answer_with_tool_call(
             {
                 "role": "tool",
                 "tool_call_id": tool_call.get("id", ""),
-                "content": provider.as_tool_result(search_payload),
+                "content": provider.as_tool_result_from_response(response),
             }
         )
         searches += 1

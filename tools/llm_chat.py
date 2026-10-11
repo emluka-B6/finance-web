@@ -8,11 +8,11 @@ JSON body with optional ``tools``/``tool_choice``, the ``choices[0].message``
 extraction and the ``"{name} returned {status}: {text}"`` error) is identical
 across the three, so it lives here instead of being copied into each wrapper.
 
-This module imports nothing from the rest of ``tools``, so any provider or
-wrapper can import it without an import cycle.
+This module imports only ``tools.common`` (for the shared JSON POST helper), so
+it stays low in the dependency graph and importable without an import cycle.
 """
 
-import requests
+from . import common
 
 # Reasoning models can spend minutes before returning, so mirror the generous
 # timeout used by ``server/llm.py``.
@@ -55,18 +55,16 @@ def chat_completions(
         body["tools"] = tools
         body["tool_choice"] = tool_choice or "auto"
 
-    response = requests.post(
+    return common.post_json(
         url,
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
-        json=body,
+        body=body,
         timeout=timeout,
+        name=name,
     )
-    if not response.ok:
-        raise RuntimeError(f"{name} returned {response.status_code}: {response.text}")
-    return response.json()
 
 
 def chat_turn(

@@ -12,7 +12,9 @@ class _SearchProvider:
     def __init__(self):
         self.searches = []
 
-    def run_search_response(self, prompt):
+    def run_search_response(
+        self, prompt, *, chat_label="chat", time_range=None, max_results=None
+    ):
         self.searches.append(prompt)
         return web_search.SearchResponse(
             results=(
@@ -31,11 +33,7 @@ class _SearchProvider:
             {"role": "user", "content": f"{prompt}: {response.results[0].text}"},
         ]
 
-    def run_search(self, prompt, *, chat_label="chat", time_range=None, max_results=None):
-        self.searches.append(prompt)
-        return {"results": []}
-
-    def as_tool_result(self, payload):
+    def as_tool_result_from_response(self, response):
         return json.dumps({"results": []})
 
 

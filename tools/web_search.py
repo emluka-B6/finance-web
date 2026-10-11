@@ -98,6 +98,14 @@ DEFAULT_TIME_RANGE = "month"
 normalise_time_range = tavily_search.normalise_time_range
 time_range_after_date = parallel_search.time_range_after_date
 
+# The shared system instruction for the search-first grounding prompt, kept in
+# one place so the message builder cannot drift from the other tools.
+GROUNDING_SYSTEM_PROMPT = (
+    "You are a helpful assistant. Answer the user's question using ONLY the "
+    "web search results provided below. Cite sources by their [number] when "
+    "you use them. If the results do not contain the answer, say so."
+)
+
 
 def get_provider(web_provider: str = DEFAULT_WEB_PROVIDER):
     """Return the registered provider for ``web_provider``.
@@ -211,10 +219,6 @@ class BoundProvider:
         """Return the provider's own short answer, or ``None``."""
         return self.provider.answer_text(search_payload)
 
-    def grounded_summary_text(self, search_payload: dict) -> str:
-        """Return the provider's labelled answer block, or ``""``."""
-        return self.provider.grounded_summary_text(search_payload)
-
     def describe(self) -> str:
         """Return the provider-specific option line for the search banner."""
         return self.provider.describe(
@@ -261,18 +265,6 @@ class BoundProvider:
         search_format.print_sources(
             self.to_sources(search_payload), include_text=False
         )
-
-    def as_tool_result(self, search_payload: dict) -> str:
-        """Serialise results as the JSON string a ``tool`` message carries.
-
-        Only Tavily returns a short LLM-generated answer, forwarded alongside
-        the normalised results when the provider supplies one.
-        """
-        result = {"results": self.to_sources(search_payload)}
-        answer = self.answer_text(search_payload)
-        if answer:
-            result["answer"] = answer
-        return json.dumps(result, ensure_ascii=False)
 
     def as_tool_result_from_response(self, response: SearchResponse) -> str:
         """Serialize normalized output for a function-tool ``tool`` message."""
@@ -339,42 +331,16 @@ class BoundProvider:
             )
         )
 
-    def build_grounded_messages(self, prompt: str, search_payload: dict) -> tuple:
-        """Build the ``system``/``user`` messages that ground the answer.
-
-        The messages carry the shared instructions and a compact context block
-        built from the provider's normalised results.
-
-        Shared by ``tools/deepseek.py`` and ``tools/glm.py`` so both models
-        receive the same instructions and the same compact context block,
-        varying only in which provider filled it.
-        """
-        # Build a compact context block from the provider's normalised results.
-        results = self.to_sources(search_payload)
-        context = "\n\n".join(
-            f"[{i + 1}] {r['title']}\n{r['url']}\n{r['text']}"
-            for i, r in enumerate(results)
-        )
-        # Only Tavily returns a short LLM-generated answer; the provider supplies
-        # the labelled block (or "" for Parallel/Z.ai).
-        provider_summary = self.grounded_summary_text(search_payload)
-
-        system = (
-            "You are a helpful assistant. Answer the user's question using ONLY the "
-            "web search results provided below. Cite sources by their [number] when "
-            "you use them. If the results do not contain the answer, say so."
-        )
-        user = (
-            f"Question: {prompt}\n\n"
-            f"{provider_summary}"
-            f"Web search results:\n{context}"
-        )
-        return system, user
-
     def build_grounded_messages_from_response(
         self, prompt: str, response: SearchResponse
     ) -> list:
-        """Build messages from normalized output, independent of payload keys."""
+        """Build grounded ``system``/``user`` messages from normalized output.
+
+        The single grounding-prompt builder: the shared instructions (see
+        ``GROUNDING_SYSTEM_PROMPT``) and a compact context block built from the
+        normalized ``SearchResponse``, with the provider's own answer (only
+        Tavily returns one) prepended.
+        """
         context = "\n\n".join(
             f"[{i + 1}] {result.title}\n{result.url}\n{result.text}"
             for i, result in enumerate(response.results)
@@ -384,40 +350,15 @@ class BoundProvider:
             if response.answer
             else ""
         )
-        system = (
-            "You are a helpful assistant. Answer the user's question using ONLY the "
-            "web search results provided below. Cite sources by their [number] when "
-            "you use them. If the results do not contain the answer, say so."
-        )
         user = (
             f"Question: {prompt}\n\n"
             f"{provider_summary}"
             f"Web search results:\n{context}"
         )
         return [
-            {"role": "system", "content": system},
+            {"role": "system", "content": GROUNDING_SYSTEM_PROMPT},
             {"role": "user", "content": user},
         ]
-
-    def grounded_messages(
-        self, prompt: str, *, time_range=None, max_results=None
-    ) -> list:
-        """Search and return the messages that ground the answer.
-
-        Shared by ``tools/glm.py`` and ``tools/gpt.py``, whose external-grounding
-        approaches are identical: run the provider search (which prints the
-        banner, sources and usage), then wrap the results in the system/user
-        messages.
-        """
-        search_payload = self.run_search(
-            prompt, time_range=time_range, max_results=max_results
-        )
-        system, user = self.build_grounded_messages(prompt, search_payload)
-        return [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ]
-
 
 def bind_provider(
     web_provider: str = DEFAULT_WEB_PROVIDER,

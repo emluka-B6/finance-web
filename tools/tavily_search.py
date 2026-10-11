@@ -28,7 +28,6 @@ Usage::
 """
 
 import argparse
-import requests
 
 if __package__ in (None, ""):  # Support ``python tools/tavily_search.py``.
     import sys
@@ -139,17 +138,13 @@ def tavily_search_requests(
     if topic:
         body["topic"] = topic
 
-    response = requests.post(
+    return common.post_json(
         TAVILY_SEARCH_URL,
         headers={"Authorization": f"Bearer {api_key}"},
-        json=body,
+        body=body,
         timeout=60,
+        name="Tavily",
     )
-    if not response.ok:
-        raise RuntimeError(
-            f"Tavily returned {response.status_code}: {response.text}"
-        )
-    return response.json()
 
 
 def tavily_search_sdk(
@@ -204,7 +199,7 @@ def search(
         return tavily_search_sdk(
             query, max_results=max_results, time_range=time_range, topic=topic
         )
-    raise ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")
+    raise common.unknown_approach(approach)
 
 
 # --------------------------------------------------------------------------- #
@@ -268,9 +263,6 @@ class TavilyProvider(providers.WebSearchProvider):
     def answer_text(self, payload: dict):
         return payload.get("answer") or None
 
-    def grounded_summary_text(self, payload: dict) -> str:
-        return f"Tavily's own summary: {payload.get('answer', '')}\n\n"
-
 
 # --------------------------------------------------------------------------- #
 # CLI
@@ -316,7 +308,7 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument(
         "--approach",
-        choices=["requests", "sdk"],
+        choices=list(common.SEARCH_APPROACHES),
         default="requests",
         help="Tavily implementation to exercise (default: %(default)s)",
     )

@@ -18,6 +18,8 @@ import importlib
 import os
 from pathlib import Path
 
+import requests
+
 # The question every tool defaults to, so providers can be compared directly.
 DEFAULT_PROMPT = (
     "What is the current Fed interest rate, and when was it last changed? "
@@ -74,3 +76,39 @@ def build_sdk_client(
     if not api_key:
         raise RuntimeError(f"{api_key_name} is not set. Add it to .env first.")
     return getattr(module, attr_name)(api_key=api_key)
+
+
+def post_json(
+    url: str,
+    *,
+    headers: dict,
+    body: dict,
+    timeout: int = 240,
+    name: str = "API",
+) -> dict:
+    """POST a JSON body and return the parsed response, raising on HTTP error.
+
+    Shared by every ``requests``-based search and chat implementation so the
+    "POST, check ``ok``, raise with the same wording" boilerplate lives in one
+    place instead of five copies. ``name`` only shapes the error message
+    ("Tavily returned 401: ...").
+    """
+    response = requests.post(url, headers=headers, json=body, timeout=timeout)
+    if not response.ok:
+        raise RuntimeError(f"{name} returned {response.status_code}: {response.text}")
+    return response.json()
+
+
+#: The two implementations every web-search provider offers. Centralized so the
+#: provider ``search`` dispatch and the ``--approach`` choices agree on the set.
+SEARCH_APPROACHES = ("requests", "sdk")
+
+
+def unknown_approach(approach: str) -> ValueError:
+    """Return the shared error for an unrecognized search approach.
+
+    ``requests`` and ``sdk`` are the two implementations each provider offers;
+    centralizing the wording keeps the provider ``search`` dispatch error
+    identical across Tavily, Parallel and Z.ai.
+    """
+    return ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")

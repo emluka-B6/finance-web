@@ -38,8 +38,6 @@ Usage::
 import argparse
 import datetime
 
-import requests
-
 if __package__ in (None, ""):  # Support ``python tools/parallel_search.py``.
     import sys
     from pathlib import Path
@@ -259,13 +257,13 @@ def parallel_search_requests(
     if not api_key:
         raise RuntimeError("PARALLEL_API_KEY is not set. Add it to .env first.")
 
-    response = requests.post(
+    return common.post_json(
         PARALLEL_SEARCH_URL,
         headers={
             "x-api-key": api_key,
             "Content-Type": "application/json",
         },
-        json=build_payload(
+        body=build_payload(
             objective=objective,
             search_queries=search_queries,
             mode=mode,
@@ -275,12 +273,8 @@ def parallel_search_requests(
             live=live,
         ),
         timeout=120,
+        name="Parallel",
     )
-    if not response.ok:
-        raise RuntimeError(
-            f"Parallel returned {response.status_code}: {response.text}"
-        )
-    return response.json()
 
 
 def parallel_search_sdk(
@@ -334,7 +328,7 @@ def search(
         return parallel_search_requests(objective, search_queries, **options)
     if approach == "sdk":
         return parallel_search_sdk(objective, search_queries, **options)
-    raise ValueError(f"Unknown approach: {approach!r} (use 'requests' or 'sdk')")
+    raise common.unknown_approach(approach)
 
 
 # --------------------------------------------------------------------------- #
@@ -394,10 +388,11 @@ class ParallelProvider(providers.WebSearchProvider):
         after_date: str | None = None,
         live: bool = False,
     ) -> str:
+        effective_after_date = after_date or time_range_after_date(time_range)
         return (
             f"Parallel mode: {mode or DEFAULT_MODE}, "
             f"time_range: {time_range!r}, "
-            f"after_date: {after_date or time_range_after_date(time_range)!r}, "
+            f"after_date: {effective_after_date!r}, "
             f"live: {live}"
         )
 
@@ -463,7 +458,7 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument(
         "--approach",
-        choices=["requests", "sdk"],
+        choices=list(common.SEARCH_APPROACHES),
         default="requests",
         help="Parallel implementation to exercise (default: %(default)s)",
     )

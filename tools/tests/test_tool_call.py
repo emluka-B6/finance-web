@@ -60,7 +60,7 @@ class _FakeProvider:
         self.payload = payload if payload is not None else {"results": []}
         self.run_calls = []
 
-    def run_search(
+    def run_search_response(
         self, prompt, *, chat_label="chat", time_range=None, max_results=None
     ):
         self.run_calls.append(
@@ -70,9 +70,9 @@ class _FakeProvider:
                 "max_results": max_results,
             }
         )
-        return self.payload
+        return None  # ignored: ``as_tool_result_from_response`` is faked below
 
-    def as_tool_result(self, search_payload):
+    def as_tool_result_from_response(self, response):
         return json.dumps({"results": []})
 
 
