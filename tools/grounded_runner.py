@@ -6,14 +6,9 @@ external-search flows, keeping those flows from drifting between GPT, GLM and
 DeepSeek.
 """
 
-try:
-    from . import tool_call
-    from .llm_providers import LlmProvider
-    from .models import LlmAnswer, SearchResponse
-except ImportError:  # pragma: no cover - direct script execution compatibility
-    import tool_call
-    from llm_providers import LlmProvider
-    from models import LlmAnswer, SearchResponse
+from . import tool_call
+from .llm_providers import LlmProvider
+from .models import LlmAnswer, SearchResponse
 
 
 class GroundedAnswerRunner:

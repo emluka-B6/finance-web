@@ -69,26 +69,17 @@ Usage::
 
 import argparse
 
+if __package__ in (None, ""):  # Support ``python tools/deepseek.py``.
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 # The provider registry, normalisation, console output and the shared tool-call
 # driver live in their own modules so they can be reused -- and run on their own
 # -- without this DeepSeek wrapper, and so ``tools/glm.py``/``tools/gpt.py``
-# ground their models through the same code. Running ``python tools/deepseek.py``
-# puts ``tools/`` on ``sys.path``, so the bare imports resolve; importing this
-# module as ``tools.deepseek`` from the project root needs the fallback below.
-try:  # ``python tools/deepseek.py``
-    import common
-    import grounded_runner
-    import llm_providers
-    import llm_chat
-    import tool_call
-    import web_search
-except ImportError:  # ``import tools.deepseek``
-    from tools import common
-    from tools import grounded_runner
-    from tools import llm_providers
-    from tools import llm_chat
-    from tools import tool_call
-    from tools import web_search
+# ground their models through the same code.
+from tools import common, grounded_runner, llm_chat, llm_providers, tool_call, web_search
 
 DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro"

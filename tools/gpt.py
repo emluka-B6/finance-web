@@ -92,28 +92,22 @@ from typing import Any, cast
 
 import requests
 
-# The external-provider abstraction (Tavily/Parallel/Z.ai, selected with
-# ``--web-provider``) is shared with ``tools/deepseek.py`` and ``tools/glm.py``.
-# Running ``python tools/gpt.py`` puts ``tools/`` on ``sys.path``, so the bare
-# import resolves; importing this module as ``tools.gpt`` needs the fallback.
-try:  # ``python tools/gpt.py``
-    import common
-    import grounded_runner
-    import llm_providers
-    import llm_chat
-    import openai_responses
-    import search_format
-    import tool_call
-    import web_search
-except ImportError:  # ``import tools.gpt``
-    from tools import common
-    from tools import grounded_runner
-    from tools import llm_providers
-    from tools import llm_chat
-    from tools import openai_responses
-    from tools import search_format
-    from tools import tool_call
-    from tools import web_search
+if __package__ in (None, ""):  # Support ``python tools/gpt.py``.
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# ``tools/deepseek.py`` and ``tools/glm.py``.
+from tools import (
+    common,
+    grounded_runner,
+    llm_chat,
+    llm_providers,
+    openai_responses,
+    search_format,
+    tool_call,
+    web_search,
+)
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 OPENAI_RESPONSES_URL = f"{OPENAI_BASE_URL}/responses"

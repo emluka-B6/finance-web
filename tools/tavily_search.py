@@ -30,19 +30,15 @@ Usage::
 import argparse
 import requests
 
+if __package__ in (None, ""):  # Support ``python tools/tavily_search.py``.
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 # Shared result formatting, so this tool prints sources the same way as
-# ``tools/parallel_search.py`` and ``tools/deepseek.py``. Running
-# ``python tools/tavily_search.py`` puts ``tools/`` on ``sys.path``, so the bare
-# import resolves; importing this module as ``tools.tavily_search`` needs the
-# fallback below.
-try:  # ``python tools/tavily_search.py``
-    import common
-    import providers
-    import search_format
-except ImportError:  # ``import tools.tavily_search``
-    from tools import common
-    from tools import providers
-    from tools import search_format
+# ``tools/parallel_search.py`` and ``tools/deepseek.py``.
+from tools import common, providers, search_format
 
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 

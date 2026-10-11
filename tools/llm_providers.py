@@ -9,10 +9,7 @@ function-tool chat turn.
 from dataclasses import dataclass
 from typing import Callable
 
-try:
-    from .models import LlmAnswer
-except ImportError:  # pragma: no cover - direct script execution compatibility
-    from models import LlmAnswer
+from .models import LlmAnswer
 
 
 ChatCallable = Callable[..., dict]

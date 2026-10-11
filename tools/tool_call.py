@@ -19,19 +19,13 @@ prompt every wrapper exposes), ``tool_call_arguments`` / ``tool_call_query``
 the wrappers keep their auth, URL and model (``tools/deepseek.py``,
 ``tools/glm.py``, ``tools/gpt.py`` each pass their own) while the provider name
 and its recency/scope knobs stay bound in the object. Running
-``python tools/deepseek.py`` puts ``tools/`` on ``sys.path``, so the bare
-imports resolve; importing this module as ``tools.tool_call`` from the project
-root needs the fallback below.
+``tools`` uses package-relative imports; direct CLI scripts bootstrap the project
+root before importing this library module.
 """
 
 import json
 
-try:  # ``python tools/deepseek.py`` / ``python tools/glm.py`` / ``tools/gpt.py``
-    import dsml
-    import search_format
-except ImportError:  # ``import tools.tool_call``
-    from tools import dsml
-    from tools import search_format
+from . import dsml, search_format
 
 
 # --------------------------------------------------------------------------- #

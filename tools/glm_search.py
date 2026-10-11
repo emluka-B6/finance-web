@@ -36,19 +36,16 @@ import argparse
 
 import requests
 
+if __package__ in (None, ""):  # Support ``python tools/glm_search.py``.
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 # Shared result formatting, so this tool prints sources the same way as
 # ``tools/tavily_search.py``, ``tools/parallel_search.py`` and
-# ``tools/deepseek.py``. Running ``python tools/glm_search.py`` puts ``tools/``
-# on ``sys.path``, so the bare import resolves; importing this module as
-# ``tools.glm_search`` needs the fallback below.
-try:  # ``python tools/glm_search.py``
-    import common
-    import providers
-    import search_format
-except ImportError:  # ``import tools.glm_search``
-    from tools import common
-    from tools import providers
-    from tools import search_format
+# ``tools/deepseek.py``.
+from tools import common, providers, search_format
 
 ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
 ZAI_WEB_SEARCH_URL = f"{ZAI_BASE_URL}/web_search"

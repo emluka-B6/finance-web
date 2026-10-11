@@ -73,31 +73,27 @@ Usage::
 import argparse
 import json
 
+if __package__ in (None, ""):  # Support ``python tools/glm.py``.
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 # The Z.ai API config and the standalone Web Search API live in their own
 # module so they can be reused -- and run on their own -- without this chat
 # wrapper, the same split ``tools/deepseek.py`` uses for Tavily/Parallel.
 # ``tools/web_search.py`` holds the external-provider abstraction shared with
 # ``tools/deepseek.py`` (Tavily/Parallel, selected with ``--web-provider``).
-# Running ``python tools/glm.py`` puts ``tools/`` on ``sys.path``, so the bare
-# imports resolve; importing this module as ``tools.glm`` needs the fallback.
-try:  # ``python tools/glm.py``
-    import common
-    import grounded_runner
-    import glm_search
-    import llm_providers
-    import llm_chat
-    import search_format
-    import tool_call
-    import web_search
-except ImportError:  # ``import tools.glm``
-    from tools import common
-    from tools import grounded_runner
-    from tools import glm_search
-    from tools import llm_providers
-    from tools import llm_chat
-    from tools import search_format
-    from tools import tool_call
-    from tools import web_search
+from tools import (
+    common,
+    glm_search,
+    grounded_runner,
+    llm_chat,
+    llm_providers,
+    search_format,
+    tool_call,
+    web_search,
+)
 
 # The base URL is shared with ``tools/glm_search.py``; credentials and the
 # model are resolved lazily so importing this module has no configuration side

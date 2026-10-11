@@ -19,8 +19,8 @@ The functions are pure (dict in, dict/str out) and import nothing from the rest
 of ``tools``, so both packages can import this module without a cycle. Because
 ``server`` is launched with the project root on ``sys.path`` (see
 ``python -m server.app`` in the README), it imports this as
-``from tools import openai_responses``; ``tools/gpt.py`` uses the usual
-bare/package import fallback.
+``from tools import openai_responses``. Tool CLI modules import siblings through
+the same explicit package namespace.
 """
 
 from urllib.parse import urlparse

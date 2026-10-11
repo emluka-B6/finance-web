@@ -50,26 +50,12 @@ SDK (see the notes in those modules).
 
 import json
 
-try:
-    from .models import SearchOptions, SearchResponse, SearchResult
-except ImportError:  # ``python tools/deepseek.py`` / ``python tools/glm.py``
-    from models import SearchOptions, SearchResponse, SearchResult
+from .models import SearchOptions, SearchResponse, SearchResult
 
 # Provider search lives in its own module so it can be reused, and run on its
-# own, without this wrapper. This module is a library (no CLI of its own), but
-# running ``python tools/deepseek.py``/``python tools/glm.py`` puts ``tools/``
-# on ``sys.path``, so the bare imports resolve; importing this module as
-# ``tools.web_search`` from the project root needs the fallback below.
-try:  # ``python tools/glm.py`` / ``python tools/deepseek.py``
-    import glm_search
-    import parallel_search
-    import search_format
-    import tavily_search
-except ImportError:  # ``import tools.glm`` / ``import tools.deepseek``
-    from tools import glm_search
-    from tools import parallel_search
-    from tools import search_format
-    from tools import tavily_search
+# own, without this wrapper. This module is library-only and always imports
+# dependencies through the explicit ``tools`` package namespace.
+from . import glm_search, parallel_search, search_format, tavily_search
 
 # Web-search provider registry: one instance per provider, keyed by the
 # ``--web-provider`` name. Each provider owns its native search parameters,
