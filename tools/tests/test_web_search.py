@@ -187,8 +187,9 @@ def test_bound_provider_search_applies_call_overrides(monkeypatch):
     bound.search("Q?", time_range=None, max_results=7)
     assert captured["prompt"] == "Q?"
     assert captured["approach"] == "requests"
-    assert captured["time_range"] == "week"  # bound value kept when not overridden
-    assert captured["max_results"] == 7      # per-call override wins
+    options = captured["options"]
+    assert options.time_range == "week"  # bound value kept when not overridden
+    assert options.max_results == 7      # per-call override wins
 
 
 def test_bound_provider_as_tool_result_forwards_tavily_answer():

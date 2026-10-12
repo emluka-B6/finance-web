@@ -263,21 +263,16 @@ class GlmProvider(providers.WebSearchProvider):
         prompt: str,
         *,
         approach: str = "requests",
-        max_results: int | None = None,
-        queries=None,
-        time_range: str | None = None,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-        location: str | None = None,
+        options=None,
     ) -> dict:
         """Search Z.ai's standalone API; only the query and cap apply."""
         return search(
             prompt,
             approach=approach,
             max_results=(
-                max_results if max_results is not None else self.default_max_results
+                options.max_results
+                if options.max_results is not None
+                else self.default_max_results
             ),
         )
 

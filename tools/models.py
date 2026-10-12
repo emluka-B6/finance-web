@@ -40,7 +40,15 @@ class LlmAnswer:
 
 @dataclass(frozen=True)
 class SearchOptions:
-    """Options shared by the comparison CLIs before provider translation."""
+    """One immutable bag of search options threaded from the CLI to a provider.
+
+    The single option value object passed to a provider's ``search``/
+    ``describe``. It carries the shared knobs (``max_results``, ``queries``,
+    ``time_range``) plus the per-provider knobs (``topic``, ``mode``,
+    ``after_date``, ``live``, ``location``); each provider reads only the fields
+    it uses, so the shared orchestration never has to name a provider-specific
+    option.
+    """
 
     max_results: int | None = None
     queries: tuple[str, ...] = ()

@@ -463,6 +463,8 @@ def approach_requests_chat(
         return
     if tool_call:
         _require_external_provider(web_provider)
+
+
     provider = web_search.bind_provider(
         web_provider, approach="requests", **search_options
     )
@@ -494,6 +496,8 @@ def approach_sdk_chat(
         return
     if tool_call:
         _require_external_provider(web_provider)
+
+
     provider = web_search.bind_provider(
         web_provider, approach="sdk", **search_options
     )

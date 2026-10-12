@@ -350,27 +350,24 @@ class ParallelProvider(providers.WebSearchProvider):
         prompt: str,
         *,
         approach: str = "requests",
-        max_results: int | None = None,
-        queries=None,
-        time_range: str | None = None,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-        location: str | None = None,
+        options=None,
     ) -> dict:
         """Search Parallel; ``time_range`` becomes an ``after_date`` lower bound."""
         return search(
             prompt,
-            search_queries=normalise_queries(queries) or [prompt],
+            search_queries=normalise_queries(options.queries) or [prompt],
             approach=approach,
-            mode=mode or DEFAULT_MODE,
+            mode=options.mode or DEFAULT_MODE,
             max_results=(
-                max_results if max_results is not None else self.default_max_results
+                options.max_results
+                if options.max_results is not None
+                else self.default_max_results
             ),
-            after_date=after_date or time_range_after_date(time_range),
-            location=location,
-            live=live,
+            after_date=(
+                options.after_date or time_range_after_date(options.time_range)
+            ),
+            location=options.location,
+            live=options.live,
         )
 
     def to_sources(self, payload: dict) -> list:
@@ -379,22 +376,68 @@ class ParallelProvider(providers.WebSearchProvider):
     def usage(self, payload: dict) -> None:
         print_usage(payload)
 
-    def describe(
-        self,
-        *,
-        time_range: str | None = None,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-    ) -> str:
-        effective_after_date = after_date or time_range_after_date(time_range)
-        return (
-            f"Parallel mode: {mode or DEFAULT_MODE}, "
-            f"time_range: {time_range!r}, "
-            f"after_date: {effective_after_date!r}, "
-            f"live: {live}"
+    def describe(self, *, options=None) -> str:
+        effective_after_date = options.after_date or time_range_after_date(
+            options.time_range
         )
+        return (
+            f"Parallel mode: {options.mode or DEFAULT_MODE}, "
+            f"time_range: {options.time_range!r}, "
+            f"after_date: {effective_after_date!r}, "
+            f"live: {options.live}"
+        )
+
+    def add_arguments(self, parser) -> None:
+        parser.add_argument(
+            "--mode",
+            choices=list(PARALLEL_MODES),
+            default=None,
+            help="Parallel search mode (default: parallel's own 'fast')",
+        )
+        parser.add_argument(
+            "--news",
+            type=int,
+            nargs="?",
+            const=DEFAULT_NEWS_DAYS,
+            default=None,
+            metavar="DAYS",
+            help="Parallel only: keep results published in the last DAYS days",
+        )
+        parser.add_argument(
+            "--after-date",
+            default=None,
+            metavar="YYYY-MM-DD",
+            help="Parallel only: earliest publication date; overrides --news and "
+            "--time-range",
+        )
+        parser.add_argument(
+            "--live",
+            action="store_true",
+            help="Parallel only: skip cached index content (fresher but slower)",
+        )
+        parser.add_argument(
+            "--location",
+            default=None,
+            metavar="CC",
+            help="Parallel only: ISO 3166-1 alpha-2 country code for geo-targeted "
+            "results, e.g. 'us', 'pl', 'gb'",
+        )
+
+    def option_values(self, args) -> dict:
+        """Resolve ``--news``/``--after-date`` into a single ``after_date``.
+
+        An explicit ``--after-date`` wins over ``--news`` (a day-count lower
+        bound), mirroring the standalone CLI's ``main``.
+        """
+        after_date = args.after_date
+        if after_date is None and getattr(args, "news", None) is not None:
+            after_date = news_after_date(args.news)
+        return {
+            "mode": args.mode,
+            "after_date": after_date,
+            "live": args.live,
+            "location": args.location,
+        }
 
 
 # --------------------------------------------------------------------------- #

@@ -221,24 +221,19 @@ class TavilyProvider(providers.WebSearchProvider):
         prompt: str,
         *,
         approach: str = "requests",
-        max_results: int | None = None,
-        queries=None,
-        time_range: str | None = None,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-        location: str | None = None,
+        options=None,
     ) -> dict:
         """Search Tavily with the prompt as the plain query (queries ignored)."""
         return search(
             prompt,
             approach=approach,
             max_results=(
-                max_results if max_results is not None else self.default_max_results
+                options.max_results
+                if options.max_results is not None
+                else self.default_max_results
             ),
-            time_range=normalise_time_range(time_range),
-            topic=topic,
+            time_range=normalise_time_range(options.time_range),
+            topic=options.topic,
         )
 
     def to_sources(self, payload: dict) -> list:
@@ -247,21 +242,24 @@ class TavilyProvider(providers.WebSearchProvider):
     def summary(self, payload: dict, max_chars: int = 600) -> None:
         print_tavily_summary(payload, max_chars)
 
-    def describe(
-        self,
-        *,
-        time_range: str | None = None,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-    ) -> str:
-        if time_range:
-            return f"Time range: {time_range!r}, topic: {topic!r}"
+    def describe(self, *, options=None) -> str:
+        if options.time_range:
+            return f"Time range: {options.time_range!r}, topic: {options.topic!r}"
         return ""
 
     def answer_text(self, payload: dict):
         return payload.get("answer") or None
+
+    def add_arguments(self, parser) -> None:
+        parser.add_argument(
+            "--topic",
+            choices=["general", "news", "finance"],
+            default=None,
+            help="Tavily topic (default: the provider's own)",
+        )
+
+    def option_values(self, args) -> dict:
+        return {"topic": args.topic}
 
 
 # --------------------------------------------------------------------------- #

@@ -12,15 +12,17 @@ so there is one implementation of each step:
 
 * ``PROVIDERS`` / ``get_provider`` -- the registry of ``WebSearchProvider``
   instances (see ``tools/providers.py``), keyed by ``--web-provider``.
-* ``BoundProvider`` / ``bind_provider`` -- the provider bound once to its
-  search options (approach plus the recency/scope knobs). The wrappers create
-  it at the CLI boundary and pass this single object down, so neither the
-  provider name nor the option set travels through the call levels below.
+* ``BoundProvider`` / ``bind_provider`` -- the provider bound once to a single
+  immutable ``SearchOptions`` bag (approach plus the recency/scope knobs). The
+  wrappers create it at the CLI boundary and pass this object down, so neither
+  the provider name nor the option set travels through the call levels below.
 * ``normalise_queries``   -- accept a list or a comma-separated query string.
 * ``add_search_option_arguments`` / ``search_option_values`` -- the shared
-  recency/scope CLI flags (``--time-range``, ``--topic``, ``--mode``,
-  ``--news``, ``--after-date``, ``--live``, ``--location``, ``--max-results``)
-  and the parsed values, reused by every model wrapper.
+  recency/scope CLI flags (``--time-range``, ``--max-results``) and the parsed
+  values, reused by every model wrapper. Each provider contributes its own
+  native flags (Tavily's ``--topic``, Parallel's ``--mode``/``--news``/
+  ``--after-date``/``--live``/``--location``) through the provider interface,
+  so this module stays provider-agnostic.
 
 The provider-agnostic steps that used to be free functions taking
 ``web_provider`` plus the whole option set -- search, result normalisation,
@@ -49,6 +51,7 @@ SDK (see the notes in those modules).
 """
 
 import json
+from dataclasses import replace
 
 from .models import SearchOptions, SearchResponse, SearchResult
 
@@ -142,11 +145,12 @@ class BoundProvider:
 
     The wrappers call :func:`bind_provider` once, at the CLI boundary, and pass
     this object down instead of a provider-name string plus the whole option
-    set. It forwards the provider-specific work (search, result keys, console
-    summary/usage) to the wrapped provider and owns the provider-agnostic work
-    (the search banner, result printing and the grounded-message builder), so
-    each lower level receives one object rather than the provider name and the
-    recency/scope knobs.
+    set. It stores a single immutable ``SearchOptions`` bag and forwards it
+    whole to the wrapped provider, which reads only the fields it uses -- so
+    this class never names a provider-specific knob. It forwards the
+    provider-specific work (search, result keys, console summary/usage) to the
+    wrapped provider and owns the provider-agnostic work (the search banner,
+    result printing and the grounded-message builder).
     """
 
     def __init__(
@@ -154,45 +158,12 @@ class BoundProvider:
         provider,
         *,
         approach: str = "requests",
-        max_results: int | None = None,
-        queries=None,
-        time_range: str | None = DEFAULT_TIME_RANGE,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-        location: str | None = None,
+        options: SearchOptions | None = None,
     ):
         self.provider = provider
         self.name = provider.name
         self.approach = approach
-        self.max_results = max_results
-        self.queries = queries
-        self.time_range = time_range
-        self.topic = topic
-        self.mode = mode
-        self.after_date = after_date
-        self.live = live
-        self.location = location
-
-    @property
-    def options(self) -> SearchOptions:
-        """Return the selected CLI options as one immutable domain object.
-
-        Existing attributes stay available during the incremental migration, but
-        new orchestration code can inspect this value instead of depending on a
-        growing set of provider-specific fields.
-        """
-        return SearchOptions(
-            max_results=self.max_results,
-            queries=tuple(normalise_queries(self.queries)),
-            time_range=self.time_range,
-            topic=self.topic,
-            mode=self.mode,
-            after_date=self.after_date,
-            live=self.live,
-            location=self.location,
-        )
+        self.options = options if options is not None else SearchOptions()
 
     # -- provider-specific work, forwarded to the wrapped provider --------- #
     def to_sources(self, search_payload: dict) -> list:
@@ -221,13 +192,7 @@ class BoundProvider:
 
     def describe(self) -> str:
         """Return the provider-specific option line for the search banner."""
-        return self.provider.describe(
-            time_range=self.time_range,
-            topic=self.topic,
-            mode=self.mode,
-            after_date=self.after_date,
-            live=self.live,
-        )
+        return self.provider.describe(options=self.options)
 
     # -- provider-agnostic work ------------------------------------------- #
     def search(self, prompt: str, *, time_range=None, max_results=None) -> dict:
@@ -237,22 +202,18 @@ class BoundProvider:
         (``--tool-call`` mode); when they are ``None`` the bound values are used.
         The remaining knobs are applied as bound, unchanged.
         """
-        return self.provider.search(
-            prompt,
-            approach=self.approach,
-            max_results=(
-                max_results if max_results is not None else self.max_results
-            ),
-            queries=self.queries,
-            time_range=(
-                time_range if time_range is not None else self.time_range
-            ),
-            topic=self.topic,
-            mode=self.mode,
-            after_date=self.after_date,
-            live=self.live,
-            location=self.location,
-        )
+        options = self.options
+        if time_range is not None or max_results is not None:
+            options = replace(
+                options,
+                time_range=(
+                    time_range if time_range is not None else options.time_range
+                ),
+                max_results=(
+                    max_results if max_results is not None else options.max_results
+                ),
+            )
+        return self.provider.search(prompt, approach=self.approach, options=options)
 
 
     def print_results(self, search_payload: dict) -> None:
@@ -369,12 +330,19 @@ def bind_provider(
     """Look up ``web_provider`` and bind it to ``approach`` + ``search_options``.
 
     The single place that turns the CLI's provider name and option set into the
-    object every lower level receives, so the name and the recency/scope knobs
-    are resolved once instead of being threaded through each call. Raises
-    ``ValueError`` for an unknown name (via :func:`get_provider`).
+    object every lower level receives. It packs the flat kwargs into one
+    immutable ``SearchOptions`` (normalising ``queries``), so the provider name
+    and the whole option set are resolved once instead of being threaded through
+    each call. Raises ``ValueError`` for an unknown name (via
+    :func:`get_provider`).
     """
+    queries = search_options.pop("queries", None)
+    options = SearchOptions(
+        queries=tuple(normalise_queries(queries)),
+        **search_options,
+    )
     return BoundProvider(
-        get_provider(web_provider), approach=approach, **search_options
+        get_provider(web_provider), approach=approach, options=options
     )
 
 
@@ -382,92 +350,52 @@ def bind_provider(
 # Wrapper helpers (shared search-option CLI flags)
 # --------------------------------------------------------------------------- #
 def add_search_option_arguments(parser) -> None:
-    """Add the shared recency/scope flags to a wrapper's ``argparse`` parser.
+    """Add the shared search-option flags to a wrapper's ``argparse`` parser.
 
-    Covers the knobs that apply across the model wrappers: ``--max-results``,
-    ``--time-range`` and ``--topic`` (Tavily), and ``--mode``/``--news``/
-    ``--after-date``/``--live``/``--location`` (Parallel). The provider-specific
-    flags are harmless no-ops for providers that do not use them.
+    Adds only the provider-agnostic ``--max-results``/``--time-range`` flags,
+    then lets each registered provider contribute its own native flags (Tavily's
+    ``--topic``, Parallel's ``--mode``/``--news``/``--after-date``/``--live``/
+    ``--location``) through ``WebSearchProvider.add_arguments``. A provider that
+    does not use a flag simply never registers it, and adding a new provider no
+    longer touches this module.
     """
+    defaults = ", ".join(
+        f"{provider.default_max_results} {provider.name}"
+        for provider in PROVIDERS.values()
+    )
     parser.add_argument(
         "--max-results",
         type=int,
         default=None,
         help="Results to request; defaults to the provider's own cap "
-        "(5 tavily, 10 parallel, 5 glm)",
+        f"({defaults})",
     )
     parser.add_argument(
         "--time-range",
         choices=list(TIME_RANGES),
         default=DEFAULT_TIME_RANGE,
         help="Only pages published within this window ('none' disables the "
-        "filter); used by tavily and converted to after_date for parallel "
+        "filter); each provider translates it to its native form "
         "(default: %(default)s)",
     )
-    parser.add_argument(
-        "--topic",
-        choices=["general", "news", "finance"],
-        default=None,
-        help="Tavily topic (default: the provider's own)",
-    )
-    parser.add_argument(
-        "--mode",
-        choices=list(parallel_search.PARALLEL_MODES),
-        default=None,
-        help="Parallel search mode (default: parallel's own 'fast')",
-    )
-    parser.add_argument(
-        "--news",
-        type=int,
-        nargs="?",
-        const=parallel_search.DEFAULT_NEWS_DAYS,
-        default=None,
-        metavar="DAYS",
-        help="Parallel only: keep results published in the last DAYS days",
-    )
-    parser.add_argument(
-        "--after-date",
-        default=None,
-        metavar="YYYY-MM-DD",
-        help="Parallel only: earliest publication date; overrides --news and "
-        "--time-range",
-    )
-    parser.add_argument(
-        "--live",
-        action="store_true",
-        help="Parallel only: skip cached index content (fresher but slower)",
-    )
-    parser.add_argument(
-        "--location",
-        default=None,
-        metavar="CC",
-        help="Parallel only: ISO 3166-1 alpha-2 country code for geo-targeted "
-        "results, e.g. 'us', 'pl', 'gb'",
-    )
+    for provider in PROVIDERS.values():
+        provider.add_arguments(parser)
 
 
 def search_option_values(args) -> dict:
     """Turn a wrapper's parsed args into the search-option kwargs.
 
-    Resolves ``--news``/``--after-date`` into a single ``after_date`` (an
-    explicit ``--after-date`` wins) and maps ``--time-range none`` to ``None``,
-    so the value can be forwarded straight to ``bind_provider`` /
+    Resolves the shared ``--time-range none`` sentinel to ``None``, then merges
+    each provider's own option values (via ``WebSearchProvider.option_values``),
+    so the result can be forwarded straight to ``bind_provider`` /
     ``tool_call.run_tool_call``.
     """
-    after_date = args.after_date
-    if after_date is None and getattr(args, "news", None) is not None:
-        after_date = parallel_search.news_after_date(args.news)
-    time_range = args.time_range
-    if time_range == "none":
-        time_range = None
-    return {
+    values = {
         "max_results": args.max_results,
-        "time_range": time_range,
-        "topic": args.topic,
-        "mode": args.mode,
-        "after_date": after_date,
-        "live": args.live,
-        "location": args.location,
+        "time_range": None if args.time_range == "none" else args.time_range,
     }
+    for provider in PROVIDERS.values():
+        values.update(provider.option_values(args))
+    return values
 
 

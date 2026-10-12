@@ -51,21 +51,17 @@ class WebSearchProvider(ABC):
         prompt: str,
         *,
         approach: str = "requests",
-        max_results: int | None = None,
-        queries=None,
-        time_range: str | None = None,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-        location: str | None = None,
+        options=None,
     ) -> dict:
         """Run one search and return the provider's native payload.
 
-        Every provider accepts the whole shared option set and ignores the knobs
-        it does not use, so ``web_search.BoundProvider.search`` forwards them.
+        ``options`` is the immutable option bag chosen on the command line
+        (``tools/models.py`` ``SearchOptions``); each provider reads only the
+        fields it uses and ignores the rest, so ``web_search.BoundProvider``
+        forwards the single object without naming any provider-specific knob.
         ``approach`` selects the provider-local implementation (``"requests"``
-        or ``"sdk"``); ``max_results`` falls back to ``default_max_results``.
+        or ``"sdk"``); ``options.max_results`` falls back to
+        ``default_max_results``.
         """
 
     @abstractmethod
@@ -94,19 +90,12 @@ class WebSearchProvider(ABC):
         """
         return None
 
-    def describe(
-        self,
-        *,
-        time_range: str | None = None,
-        topic: str | None = None,
-        mode: str | None = None,
-        after_date: str | None = None,
-        live: bool = False,
-    ) -> str:
+    def describe(self, *, options=None) -> str:
         """Return the provider-specific option line for the search banner.
 
         ``BoundProvider.run_search`` prints this line under the ``Searching ...``
         heading (Tavily's time range/topic, Parallel's mode/after_date/live).
+        ``options`` is the same ``SearchOptions`` bag passed to ``search``.
         Returning ``""`` omits the line.
         """
         return ""
@@ -118,3 +107,23 @@ class WebSearchProvider(ABC):
         ``answer`` is worth forwarding to the model.
         """
         return None
+
+    def add_arguments(self, parser) -> None:
+        """Add this provider's own CLI flags to a wrapper's ``argparse`` parser.
+
+        Called by ``web_search.add_search_option_arguments`` so each provider
+        contributes its native knobs (Tavily's ``--topic``, Parallel's
+        ``--mode``/``--news``/``--after-date``/``--live``/``--location``)
+        without the shared module knowing them. Adding a provider therefore no
+        longer touches ``tools/web_search.py``. The default adds nothing.
+        """
+        return None
+
+    def option_values(self, args) -> dict:
+        """Return this provider's search-option kwargs from parsed CLI args.
+
+        Called by ``web_search.search_option_values``; the returned mapping is
+        merged into the shared option set (``max_results``/``time_range``)
+        before it reaches ``bind_provider``. The default contributes nothing.
+        """
+        return {}
