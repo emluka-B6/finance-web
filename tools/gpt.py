@@ -101,6 +101,7 @@ from tools import (
     grounded_runner,
     llm_chat,
     llm_providers,
+    llm_responses,
     openai_responses,
     search_format,
     tool_call,
@@ -175,32 +176,22 @@ def openai_response_requests(
     a list of grounded ``{"role", "content"}`` messages. The native grounding
     path passes the ``web_search`` tool plus its forcing/diagnostic parameters;
     the grounded path sends plain messages whose context is the provider's
-    results.
+    results. The request body is built by the shared ``tools/llm_responses.py``
+    helper, which ``server/llm.py`` uses too.
     """
-    api_key = _api_key()
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY is not set. Add it to .env first.")
-
-    body = {
-        "model": _model(),
-        "input": prompt_or_messages,
-    }
-    if tools:
-        body["tools"] = tools
-        # Force a search instead of leaving it to the model's judgement.
-        body["tool_choice"] = {"type": "web_search"}
-        # Return every source read by the tool, for citation diagnostics.
-        body["include"] = ["web_search_call.action.sources"]
-
-    return common.post_json(
+    return llm_responses.responses_completions(
         OPENAI_RESPONSES_URL,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        body=body,
+        _api_key(),
+        _model(),
+        prompt_or_messages,
+        # Force a search instead of leaving it to the model's judgement, and
+        # return every source read by the tool, for citation diagnostics.
+        tools=tools,
+        tool_choice={"type": "web_search"} if tools else None,
+        include=["web_search_call.action.sources"] if tools else None,
         timeout=REQUEST_TIMEOUT,
         name="OpenAI",
+        api_key_name="OPENAI_API_KEY",
     )
 
 

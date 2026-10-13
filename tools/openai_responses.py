@@ -12,8 +12,9 @@ payload:
 Both used to carry their own copy of the same three helpers
 (``_extract_urls``/``_extract_sources``, ``_source_entry``,
 ``_extract_response_text``). This module holds the single implementation so the
-two cannot drift; each caller keeps only its own post-processing (the server's
-``_dedupe_by_hostname``/``_filter_noise``, the CLI's ``_print_sources``).
+two cannot drift; each caller keeps only its own post-processing (the
+``server/wig20.py`` ``_dedupe_by_hostname``/``_filter_noise``, the CLI's
+``_print_sources``).
 
 The functions are pure (dict in, dict/str out) and import nothing from the rest
 of ``tools``, so both packages can import this module without a cycle. Because

@@ -31,8 +31,6 @@ from .llm import (
     get_llm_model,
     _query_chat,
     _query_with_web_search,
-    _dedupe_by_hostname,
-    _filter_noise,
 )
 
 # --- Fallback (last known) WIG20 constituents --------------------------------
@@ -299,6 +297,28 @@ def _is_clean_ticker(value):
     if t.endswith(".WA"):
         t = t[:-3]
     return bool(_TICKER_CODE_RE.fullmatch(t))
+
+
+def _dedupe_by_hostname(entries):
+    """Collapse URL entries to one per hostname, keeping the first occurrence.
+
+    WIG20-specific post-processing of the web-search source list, so it lives
+    here rather than in the generic ``llm.py`` (which any feature imports).
+    """
+    seen, result = set(), []
+    for e in entries:
+        hostname = e.get("hostname")
+        if hostname and hostname in seen:
+            continue
+        if hostname:
+            seen.add(hostname)
+        result.append(e)
+    return result
+
+
+def _filter_noise(entries, denylist):
+    """Drop entries whose hostname is on the denylist (see ``_URL_DENYLIST``)."""
+    return [e for e in entries if e.get("hostname") not in denylist]
 
 
 _PROMPT = (

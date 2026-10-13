@@ -144,7 +144,7 @@ def test_dedupe_by_hostname_keeps_first_per_hostname():
         {"url": "https://a.com/2", "hostname": "a.com"},
         {"url": "https://b.com/1", "hostname": "b.com"},
     ]
-    result = llm._dedupe_by_hostname(entries)
+    result = wig20._dedupe_by_hostname(entries)
     assert [e["url"] for e in result] == ["https://a.com/1", "https://b.com/1"]
 
 
@@ -153,7 +153,7 @@ def test_filter_noise_drops_denylisted_hostnames():
         {"url": "https://gpw.pl", "hostname": "gpw.pl"},
         {"url": "https://reddit.com/r/x", "hostname": "reddit.com"},
     ]
-    result = llm._filter_noise(entries, {"reddit.com"})
+    result = wig20._filter_noise(entries, {"reddit.com"})
     assert [e["url"] for e in result] == ["https://gpw.pl"]
 
 

@@ -4,6 +4,11 @@ Generic LLM client (OpenAI-compatible API).
 Central place for LLM provider/model configuration and request helpers so any
 feature (not just the WIG20 constituents lookup) can talk to an LLM.
 
+Only the configuration and provider selection live here; the actual HTTP
+requests and Responses API payload parsing are delegated to the shared helpers
+in ``tools`` (``llm_chat``/``llm_responses``/``openai_responses``) so the server
+does not keep a second copy of that plumbing.
+
 Configuration is driven by environment variables (used as defaults) and can be
 overridden at runtime from the Settings page (in-memory, per-process):
 
@@ -20,13 +25,14 @@ overridden at runtime from the Settings page (in-memory, per-process):
 """
 import os
 
-import requests
-
-# The OpenAI Responses API payload parsing (answer text, cited/searched URLs) is
-# shared with tools/gpt.py; project root is on sys.path at runtime (the app is
-# launched with ``python -m server.app``), so the ``tools`` package import
-# resolves. See tools/openai_responses.py.
-from tools import openai_responses
+# The HTTP request and payload-parsing helpers are shared with the comparison
+# CLIs in ``tools`` so the server does not keep a second copy of the plumbing;
+# project root is on sys.path at runtime (the app is launched with
+# ``python -m server.app``), so the ``tools`` package import resolves.
+#   * tools/llm_chat.py         -- OpenAI-compatible chat-completions requests.
+#   * tools/llm_responses.py    -- OpenAI Responses API requests (web search).
+#   * tools/openai_responses.py -- Responses API payload parsing (text, URLs).
+from tools import llm_chat, llm_responses, openai_responses
 
 LLM_API_KEY_DICT = {
     "openai": os.environ.get("OPENAI_API_KEY"),
@@ -134,114 +140,59 @@ def set_llm_api_key(api_key):
     _selected_api_key = (api_key or "").strip() or None
 
 
-def _http_error(resp):
-    """Build a descriptive error string including the response body.
-
-    OpenAI-compatible APIs return a JSON body with an "error" object that
-    explains why a request failed (e.g. unsupported model, bad parameter),
-    which `requests`' HTTPError message omits. Including it makes 400-class
-    errors diagnosable instead of a bare "Bad Request".
-    """
-    try:
-        body = resp.text
-    except Exception:
-        body = "<no response body>"
-    return f"{resp.status_code} {resp.reason} for {resp.url}\nResponse body: {body}"
-
-
 def _query_chat(prompt):
-    """Plain chat-completions call (no web search)."""
+    """Plain chat-completions call (no web search), via the shared chat helper."""
     url = f"{get_llm_base_url().rstrip('/')}/chat/completions"
     print(f"Querying OpenAI-compatible chat API: {url}")
-    
-    resp = requests.post(
+
+    # The request shape (Bearer auth, the messages body, the error wording) is
+    # shared with the tools wrappers (see tools/llm_chat.py); only the URL, key
+    # and model are the server's own. ``chat_completions`` uses the generous
+    # timeout reasoning models (e.g. deepseek-flash) need.
+    data = llm_chat.chat_completions(
         url,
-        headers={
-            "Authorization": f"Bearer {get_llm_api_key()}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": get_llm_model(),
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        # Reasoning models (e.g. deepseek-flash) can spend minutes in
-        # reasoning_content before returning, so mirror the generous timeout
-        # used by the web-search path rather than the previous 30s.
-        timeout=240,
+        get_llm_api_key(),
+        get_llm_model(),
+        [{"role": "user", "content": prompt}],
+        name="LLM",
+        api_key_name="LLM_API_KEY",
     )
-    if not resp.ok:
-        raise RuntimeError(_http_error(resp))
-    content = resp.json()["choices"][0]["message"]["content"]
-    return content
+    return llm_chat.chat_content(data)
 
 
-# The Responses API payload parsing is shared with tools/gpt.py; these aliases
-# keep the module's existing ``_extract_urls``/``_source_entry`` names (used by
-# server/wig20.py and server/tests/test_wig20.py) working unchanged.
+# The Responses API payload parsing is shared with tools/gpt.py via
+# ``tools/openai_responses.py``; these aliases keep the module's existing
+# ``_extract_urls``/``_source_entry``/``_extract_response_text`` names (used by
+# server/tests/test_wig20.py) working unchanged.
 _extract_urls = openai_responses.extract_sources
 _source_entry = openai_responses.source_entry
-
-
-def _dedupe_by_hostname(entries):
-    """Collapse URL entries to one per hostname, keeping the first occurrence."""
-    seen, result = set(), []
-    for e in entries:
-        hostname = e.get("hostname")
-        if hostname and hostname in seen:
-            continue
-        if hostname:
-            seen.add(hostname)
-        result.append(e)
-    return result
-
-
-def _filter_noise(entries, denylist):
-    """Drop entries whose hostname is on the denylist."""
-    return [e for e in entries if e.get("hostname") not in denylist]
+_extract_response_text = openai_responses.extract_response_text
 
 
 def _query_with_web_search(prompt):
     """OpenAI Responses API with the web search tool. Returns (content, cited, searched)."""
-    provider = get_llm_provider()
-    if provider != "zai":
-        url = f"{get_llm_base_url().rstrip('/')}/chat/completions"
-    else:
-        url = f"{get_llm_base_url().rstrip('/')}/responses"
-
-    print(f"Querying OpenAI Responses API with web search: {url}")
-    
     if "openai.com" not in get_llm_base_url():
         raise RuntimeError("Web search is only supported with the OpenAI endpoint.")
-    
-    print(f"Model: {get_llm_model()}")
 
-    resp = requests.post(
+    url = f"{get_llm_base_url().rstrip('/')}/responses"
+    print(f"Querying OpenAI Responses API with web search: {url}")
+
+    # The request shape (Bearer auth, the web_search tool, the forcing
+    # tool_choice and the sources include) is shared with tools/gpt.py via
+    # tools/llm_responses.py; only the URL, key and model are the server's own.
+    data = llm_responses.responses_completions(
         url,
-        headers={
-            "Authorization": f"Bearer {get_llm_api_key()}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": get_llm_model(),
-            "input": prompt,
-            "tools": [{"type": "web_search"}],
-            "tool_choice": {"type": "web_search"},
-            "include": [
-                "web_search_call.action.sources"
-            ],
-        },
-        timeout=240,
+        get_llm_api_key(),
+        get_llm_model(),
+        prompt,
+        tools=[{"type": "web_search"}],
+        # Force a search instead of leaving it to the model's judgement.
+        tool_choice={"type": "web_search"},
+        # Return every source read by the tool, for citation diagnostics.
+        include=["web_search_call.action.sources"],
+        name="OpenAI",
+        api_key_name="LLM_API_KEY",
     )
-    print(f"OpenAI Responses API returned status {resp.status_code}")
-    print(f"OpenAI Responses API response: {resp.json()}")
-
-    if not resp.ok:
-        raise RuntimeError(_http_error(resp))
-    data = resp.json()
-    cited, searched = _extract_urls(data)
-    content = _extract_response_text(data)
+    cited, searched = openai_responses.extract_sources(data)
+    content = openai_responses.extract_response_text(data)
     return content, cited, searched
-
-
-# Shared with tools/gpt.py (see tools/openai_responses.py).
-_extract_response_text = openai_responses.extract_response_text
