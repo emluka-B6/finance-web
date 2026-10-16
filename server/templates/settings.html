@@ -30,7 +30,7 @@
 
             <fieldset>
                 <legend class="fs-5 mb-3">LLM settings</legend>
-                <p class="text-muted">Used to look up the current WIG20 constituents. These settings override the <code>LLM_PROVIDER</code>, <code>LLM_MODEL</code>, <code>LLM_WEB_PROVIDER</code>, and <code>LLM_API_KEY</code> environment variables for this server.</p>
+                <p class="text-muted">Used to look up the current WIG20 constituents. These settings override the <code>LLM_PROVIDER</code>, <code>LLM_MODEL</code>, <code>LLM_WEB_PROVIDER</code>, <code>LLM_MAX_SEARCHES</code>, and <code>LLM_API_KEY</code> environment variables for this server.</p>
 
                 <div class="mb-3">
                     <label class="form-label" for="llm_provider">LLM provider</label>
@@ -58,9 +58,20 @@
                         {% endfor %}
                     </select>
                     <div class="form-text">
-                        OpenAI's built-in web search works with the OpenAI provider only.
-                        Tavily, Parallel and Z.ai are external providers the selected
-                        model searches itself, so they work with any provider.
+                        OpenAI's built-in web search only works with the OpenAI provider;
+                        DeepSeek and Z.ai have no native tool. Tavily, Parallel and Z.ai's
+                        standalone search are external providers the selected model
+                        searches itself, so they work with any provider.
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label" for="llm_max_searches">Max web searches per lookup</label>
+                    <input type="number" class="form-control" id="llm_max_searches" name="llm_max_searches"
+                           min="1" max="{{ llm_max_searches_limit }}" step="1" value="{{ llm_max_searches }}">
+                    <div class="form-text">
+                        How many times the model may search (tool call mode) before it must answer
+                        (1-{{ llm_max_searches_limit }}).
                     </div>
                 </div>
 
@@ -78,6 +89,8 @@
 
 <script>
     const PROVIDERS = {{ llm_providers | tojson }};
+    const NATIVE_WEB_PROVIDER = "native";
+    const NATIVE_WEB_PROVIDER_LLM = "openai";
 
     function populateModels(providerKey) {
         const select = document.getElementById('llm_model');
@@ -91,8 +104,33 @@
         });
     }
 
+    // Only OpenAI has a built-in web-search tool, so the native option is
+    // disabled (and deselected) for every other LLM provider.
+    function syncWebSearchProviders(providerKey) {
+        const select = document.getElementById('llm_web_provider');
+        const nativeAllowed = providerKey === NATIVE_WEB_PROVIDER_LLM;
+        for (const option of select.options) {
+            if (option.value === NATIVE_WEB_PROVIDER) {
+                option.disabled = !nativeAllowed;
+            }
+        }
+        if (!nativeAllowed && select.value === NATIVE_WEB_PROVIDER) {
+            const fallback = Array.from(select.options).find(function (option) {
+                return !option.disabled;
+            });
+            if (fallback) {
+                select.value = fallback.value;
+            }
+        }
+    }
+
     document.getElementById('llm_provider').addEventListener('change', function (event) {
         populateModels(event.target.value);
+        syncWebSearchProviders(event.target.value);
     });
+
+    // Reconcile the initial state too, e.g. a stored native selection that is
+    // no longer valid for the selected provider.
+    syncWebSearchProviders(document.getElementById('llm_provider').value);
 </script>
 {% endblock %}
