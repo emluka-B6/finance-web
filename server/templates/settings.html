@@ -30,7 +30,7 @@
 
             <fieldset>
                 <legend class="fs-5 mb-3">LLM settings</legend>
-                <p class="text-muted">Used to look up the current WIG20 constituents. These settings override the <code>LLM_PROVIDER</code>, <code>LLM_MODEL</code>, and <code>LLM_API_KEY</code> environment variables for this server.</p>
+                <p class="text-muted">Used to look up the current WIG20 constituents. These settings override the <code>LLM_PROVIDER</code>, <code>LLM_MODEL</code>, <code>LLM_WEB_PROVIDER</code>, and <code>LLM_API_KEY</code> environment variables for this server.</p>
 
                 <div class="mb-3">
                     <label class="form-label" for="llm_provider">LLM provider</label>
@@ -48,6 +48,20 @@
                             <option value="{{ model }}" {% if model == llm_model %}selected{% endif %}>{{ model }}</option>
                         {% endfor %}
                     </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label" for="llm_web_provider">Web search provider</label>
+                    <select class="form-select" id="llm_web_provider" name="llm_web_provider">
+                        {% for key, provider in llm_web_providers.items() %}
+                            <option value="{{ key }}" {% if key == llm_web_provider %}selected{% endif %}>{{ provider.label }}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">
+                        OpenAI's built-in web search works with the OpenAI provider only.
+                        Tavily, Parallel and Z.ai are external providers the selected
+                        model searches itself, so they work with any provider.
+                    </div>
                 </div>
 
                 <div class="mb-4">

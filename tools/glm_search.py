@@ -43,7 +43,7 @@ if __package__ in (None, ""):  # Support ``python tools/glm_search.py``.
 # Shared result formatting, so this tool prints sources the same way as
 # ``tools/tavily_search.py``, ``tools/parallel_search.py`` and
 # ``tools/deepseek.py``.
-from tools import common, providers, search_format
+from tools import common, llm_chat, providers, search_format
 
 ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
 ZAI_WEB_SEARCH_URL = f"{ZAI_BASE_URL}/web_search"
@@ -72,10 +72,14 @@ def _get_zai_client():
 
 
 def _field(obj, name, default=None):
-    """Read ``name`` from a plain mapping or a typed (SDK) object alike."""
-    if isinstance(obj, dict):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
+    """Read ``name`` from a plain mapping or a typed (SDK) object alike.
+
+    Kept as the module-local name for the shared reader in
+    ``tools/llm_chat.py``: Z.ai responses arrive both as plain dicts (the
+    ``requests`` path) and as typed SDK models (the ``sdk`` path), so every
+    reader here goes through the one implementation.
+    """
+    return llm_chat.field_value(obj, name, default)
 
 
 def _result_dict(result) -> dict:

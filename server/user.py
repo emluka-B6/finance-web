@@ -5,7 +5,17 @@ from flask_login import LoginManager, login_user, logout_user, login_required, c
 
 from misc.extensions import ALREADY_ADDED, DB_ERROR, db
 from misc.alchemy_db import AlchemyDb, Role
-from .llm import LLM_PROVIDERS, get_llm_provider, get_llm_model, set_llm_settings, set_llm_api_key
+from .llm import (
+    LLM_PROVIDERS,
+    LLM_WEB_PROVIDERS,
+    MAX_SEARCHES_LIMIT,
+    get_llm_provider,
+    get_llm_model,
+    get_llm_web_provider,
+    get_llm_max_searches,
+    set_llm_settings,
+    set_llm_api_key,
+)
 
 # refering to url from different module is url_for("user.add")
 user_bp = Blueprint("user", __name__)
@@ -145,7 +155,16 @@ def settings():
         llm_provider = request.form.get('llm_provider')
         llm_model = request.form.get('llm_model')
         try:
-            set_llm_settings(llm_provider, llm_model)
+            # Provider, model, web-search provider and search budget are
+            # validated and stored as one unit, so a rejected combination (for
+            # example DeepSeek with the native OpenAI tool) changes nothing. A
+            # blank field keeps the currently selected value.
+            set_llm_settings(
+                llm_provider,
+                llm_model,
+                web_provider=request.form.get('llm_web_provider') or None,
+                max_searches=request.form.get('llm_max_searches') or None,
+            )
         except ValueError as e:
             flash(str(e), 'error')
             return redirect(url_for('user.settings'))
@@ -166,6 +185,10 @@ def settings():
         llm_provider=llm_provider,
         llm_model=get_llm_model(),
         llm_models=LLM_PROVIDERS[llm_provider]["models"],
+        llm_web_providers=LLM_WEB_PROVIDERS,
+        llm_web_provider=get_llm_web_provider(),
+        llm_max_searches=get_llm_max_searches(),
+        llm_max_searches_limit=MAX_SEARCHES_LIMIT,
     )
 
 

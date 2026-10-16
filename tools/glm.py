@@ -192,36 +192,6 @@ def zai_chat_sdk(
     )
 
 
-def _adjust_tool_call(message) -> dict:
-    """Normalise an SDK chat message to the dict the shared tool-call driver reads.
-
-    ``tool_call.answer_with_tool_call`` expects a plain ``message`` mapping, so
-    the typed Z.ai SDK message is flattened here (``glm_search._field`` reads
-    plain dicts and typed objects alike). ``tool_calls`` is omitted when empty so
-    the message can be sent straight back to the SDK on the next turn.
-    """
-    tool_calls = []
-    for call in glm_search._field(message, "tool_calls") or []:
-        function = glm_search._field(call, "function") or {}
-        tool_calls.append(
-            {
-                "id": glm_search._field(call, "id"),
-                "type": glm_search._field(call, "type") or "function",
-                "function": {
-                    "name": glm_search._field(function, "name"),
-                    "arguments": glm_search._field(function, "arguments"),
-                },
-            }
-        )
-    adjusted_msg = {
-        "role": glm_search._field(message, "role") or "assistant",
-        "content": glm_search._field(message, "content"),
-    }
-    if tool_calls:
-        adjusted_msg["tool_calls"] = tool_calls
-    return adjusted_msg
-
-
 def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
     """One Z.ai chat turn via HTTP; returns the assistant ``message`` dict.
 
@@ -243,10 +213,12 @@ def _chat_requests(messages, tools=None, tool_choice=None) -> dict:
 def _chat_sdk(messages, tools=None, tool_choice=None) -> dict:
     """One Z.ai chat turn via the SDK; returns the assistant ``message`` dict.
 
-    The SDK counterpart of ``_chat_requests`` (``--approach sdk-chat``).
+    The SDK counterpart of ``_chat_requests`` (``--approach sdk-chat``). The
+    typed SDK message is flattened by the shared ``llm_chat.chat_message_dict``
+    (Z.ai's models cannot be dumped; see ``tools/llm_chat.py``).
     """
     response = zai_chat_sdk(messages, tools=tools, tool_choice=tool_choice)
-    return _adjust_tool_call(response.choices[0].message)
+    return llm_chat.chat_message_dict(response.choices[0].message)
 
 
 def _answer_messages_requests(messages: list) -> str:

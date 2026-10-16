@@ -1,9 +1,11 @@
 """Tests for the shared-helper delegation in ``server/llm.py``.
 
-The server no longer builds request bodies itself: ``_query_chat`` delegates to
-``tools.llm_chat`` and ``_query_with_web_search`` to ``tools.llm_responses`` +
-``tools.openai_responses``. These tests pin that wiring without any network by
-stubbing the shared helpers.
+The server no longer builds request bodies itself: a chat turn goes through the
+selected provider's SDK where one exists (DeepSeek falls back to the shared
+``tools.llm_chat`` helper), the native web search to ``tools.llm_responses`` +
+``tools.openai_responses``, and the external web providers to the shared
+tool-call driver. These tests pin that wiring without any network by stubbing
+the shared helpers.
 """
 
 import pytest
@@ -11,32 +13,67 @@ import pytest
 import server.llm as llm
 
 
-def test_query_chat_delegates_to_shared_chat_helper(monkeypatch):
-    monkeypatch.setattr(llm, "_selected_provider", "openai")
-    monkeypatch.setattr(llm, "_selected_model", "gpt-5")
+# --------------------------------------------------------------------------- #
+# Chat turns (SDK where available, requests for DeepSeek)
+# --------------------------------------------------------------------------- #
+def test_query_chat_uses_requests_helper_for_provider_without_sdk(monkeypatch):
+    monkeypatch.setattr(llm, "_selected_provider", "deepseek")
+    monkeypatch.setattr(llm, "_selected_model", "deepseek-chat")
     monkeypatch.setattr(llm, "_selected_api_key", "sk-test")
 
     captured = {}
 
-    def fake_chat_completions(url, api_key, model, messages, **kwargs):
+    def fake_chat_turn(url, api_key, model, messages, **kwargs):
         captured.update(url=url, api_key=api_key, model=model, messages=messages)
-        return {"choices": [{"message": {"content": "the answer"}}]}
+        return {"role": "assistant", "content": "the answer"}
 
-    monkeypatch.setattr(llm.llm_chat, "chat_completions", fake_chat_completions)
+    monkeypatch.setattr(llm.llm_chat, "chat_turn", fake_chat_turn)
 
     content = llm._query_chat("hi")
 
     assert content == "the answer"
-    assert captured["url"] == "https://api.openai.com/v1/chat/completions"
+    assert captured["url"] == "https://api.deepseek.com/chat/completions"
     assert captured["api_key"] == "sk-test"
-    assert captured["model"] == "gpt-5"
+    assert captured["model"] == "deepseek-chat"
     assert captured["messages"] == [{"role": "user", "content": "hi"}]
 
 
+def test_chat_turn_dispatches_to_the_provider_transport(monkeypatch):
+    calls = []
+
+    def fake_sdk(messages, tools=None, tool_choice=None):
+        calls.append("sdk")
+        return {"role": "assistant", "content": "sdk"}
+
+    def fake_requests(messages, tools=None, tool_choice=None):
+        calls.append("requests")
+        return {"role": "assistant", "content": "requests"}
+
+    monkeypatch.setattr(llm, "_chat_turn_sdk_openai", fake_sdk)
+    monkeypatch.setattr(llm, "_chat_turn_sdk_zai", fake_sdk)
+    monkeypatch.setattr(llm, "_chat_turn_requests", fake_requests)
+
+    messages = [{"role": "user", "content": "hi"}]
+
+    monkeypatch.setattr(llm, "_selected_provider", "openai")
+    assert llm._chat_turn(messages) == {"role": "assistant", "content": "sdk"}
+
+    monkeypatch.setattr(llm, "_selected_provider", "zai")
+    assert llm._chat_turn(messages) == {"role": "assistant", "content": "sdk"}
+
+    # DeepSeek ships no SDK, so it must fall back to the requests helper.
+    monkeypatch.setattr(llm, "_selected_provider", "deepseek")
+    assert llm._chat_turn(messages) == {"role": "assistant", "content": "requests"}
+
+
+# --------------------------------------------------------------------------- #
+# Native web search (OpenAI Responses API), unchanged
+# --------------------------------------------------------------------------- #
 def test_query_with_web_search_delegates_and_parses(monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", "openai")
     monkeypatch.setattr(llm, "_selected_model", "gpt-5")
     monkeypatch.setattr(llm, "_selected_api_key", "sk-test")
+    monkeypatch.setattr(llm, "_selected_web_provider", None)
 
     payload = {
         "output_text": '["PKO.WA"]',
@@ -92,6 +129,7 @@ def test_query_with_web_search_delegates_and_parses(monkeypatch):
 
 def test_query_with_web_search_rejects_non_openai(monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", "zai")
+    monkeypatch.setattr(llm, "_selected_web_provider", None)
 
     def fail(*args, **kwargs):  # pragma: no cover - must not be called
         raise AssertionError("must not call the API for a non-OpenAI endpoint")
@@ -100,3 +138,89 @@ def test_query_with_web_search_rejects_non_openai(monkeypatch):
 
     with pytest.raises(RuntimeError, match="only supported with the OpenAI endpoint"):
         llm._query_with_web_search("WIG20?")
+
+
+# --------------------------------------------------------------------------- #
+# External web search (model-driven tool call through the provider SDK)
+# --------------------------------------------------------------------------- #
+def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch):
+    monkeypatch.setattr(llm, "_selected_provider", "zai")
+    monkeypatch.setattr(llm, "_selected_web_provider", "tavily")
+    monkeypatch.setattr(llm, "_selected_max_searches", None)
+
+    seen = {}
+
+    def fake_answer(prompt, chat, provider, max_searches=1):
+        seen.update(
+            prompt=prompt, chat=chat, provider=provider, max_searches=max_searches
+        )
+        return '["PKO.WA"]'
+
+    monkeypatch.setattr(llm.tool_call, "answer_with_tool_call", fake_answer)
+
+    content, cited, searched = llm._query_with_web_search("WIG20?")
+
+    assert content == '["PKO.WA"]'
+    # An external provider exposes the pages it read but no citations.
+    assert cited == []
+    assert searched == []
+    assert seen["prompt"] == "WIG20?"
+    assert seen["chat"] is llm._chat_turn
+    assert seen["provider"].name == "tavily"
+    assert seen["provider"].approach == "sdk"
+    # The default budget is one search.
+    assert seen["max_searches"] == 1
+
+
+def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
+    monkeypatch.setattr(llm, "_selected_web_provider", "parallel")
+    monkeypatch.setattr(llm, "_selected_max_searches", 4)
+
+    seen = {}
+
+    def fake_answer(prompt, chat, provider, max_searches=1):
+        seen["max_searches"] = max_searches
+        return "ok"
+
+    monkeypatch.setattr(llm.tool_call, "answer_with_tool_call", fake_answer)
+
+    llm._query_with_external_web_search("Q?")
+
+    assert seen["max_searches"] == 4
+
+
+def test_validate_web_provider_rejects_native_for_non_openai_provider():
+    # The native tool is OpenAI's own; DeepSeek has no such surface.
+    with pytest.raises(ValueError, match="cannot be used with the 'deepseek'"):
+        llm.validate_web_provider("deepseek", "native")
+    with pytest.raises(ValueError, match="cannot be used with the 'zai'"):
+        llm.validate_web_provider("zai", "native")
+
+    # OpenAI itself can use it, and the external providers work with anyone.
+    llm.validate_web_provider("openai", "native")
+    llm.validate_web_provider("deepseek", "tavily")
+    llm.validate_web_provider("zai", "glm")
+
+
+def test_validate_web_provider_rejects_unknown_name():
+    with pytest.raises(ValueError, match="Unknown web search provider"):
+        llm.validate_web_provider("openai", "bogus")
+
+
+def test_recording_provider_collects_normalized_sources():
+    provider = llm._bind_recording_provider("tavily")
+
+    provider.to_response({
+        "results": [
+            {
+                "title": "GPW",
+                "url": "https://www.gpw.pl/a",
+                "content": "body",
+                "published_date": "2024-01-02",
+            }
+        ]
+    })
+
+    assert provider.sources == [
+        {"url": "https://www.gpw.pl/a", "title": "GPW", "hostname": "gpw.pl"}
+    ]

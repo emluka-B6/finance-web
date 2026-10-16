@@ -9,7 +9,12 @@ extraction and the ``"{name} returned {status}: {text}"`` error) is identical
 across the three, so it lives here instead of being copied into each wrapper.
 
 This module imports only ``tools.common`` (for the shared JSON POST helper), so
-it stays low in the dependency graph and importable without an import cycle.
+it stays low in the dependency graph and importable without an import cycle. It
+also holds the two helpers that read a chat payload back out: ``field_value``
+(tolerant of plain dicts and typed SDK models) and ``chat_message_dict``, which
+flattens an SDK assistant message into the mapping the shared tool-call driver
+reads -- used by ``tools/glm.py`` and ``server/llm.py`` for Z.ai, whose SDK
+models cannot be dumped.
 """
 
 from . import common
@@ -27,6 +32,49 @@ def chat_message(data: dict) -> dict:
 def chat_content(data: dict) -> str:
     """Pull the assistant text out of an OpenAI-compatible chat response."""
     return data["choices"][0]["message"]["content"]
+
+
+def field_value(obj, name, default=None):
+    """Read ``name`` from a plain mapping or a typed (SDK) object alike.
+
+    The ``requests`` paths carry plain dicts while the ``sdk`` paths carry typed
+    models, so payload readers go through here instead of assuming one shape.
+    """
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def chat_message_dict(message) -> dict:
+    """Flatten an SDK chat message into the mapping the tool-call driver reads.
+
+    ``tool_call.answer_with_tool_call`` expects a ``{"role", "content",
+    "tool_calls"}`` mapping. The OpenAI SDK message dumps cleanly, but Z.ai's
+    models are built with ``defer_build`` so ``model_dump()`` raises (see
+    ``tools/glm_search.py``), hence the attribute-by-attribute rebuild here.
+    ``tool_calls`` is omitted when empty so the message can be sent straight back
+    to the SDK on the next turn.
+    """
+    tool_calls = []
+    for call in field_value(message, "tool_calls") or []:
+        function = field_value(call, "function") or {}
+        tool_calls.append(
+            {
+                "id": field_value(call, "id"),
+                "type": field_value(call, "type") or "function",
+                "function": {
+                    "name": field_value(function, "name"),
+                    "arguments": field_value(function, "arguments"),
+                },
+            }
+        )
+    result = {
+        "role": field_value(message, "role") or "assistant",
+        "content": field_value(message, "content"),
+    }
+    if tool_calls:
+        result["tool_calls"] = tool_calls
+    return result
 
 
 def chat_completions(
