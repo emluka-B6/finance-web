@@ -79,7 +79,7 @@ if __package__ in (None, ""):  # Support ``python tools/deepseek.py``.
 # driver live in their own modules so they can be reused -- and run on their own
 # -- without this DeepSeek wrapper, and so ``tools/glm.py``/``tools/gpt.py``
 # ground their models through the same code.
-from tools import common, grounded_runner, llm_chat, llm_providers, tool_call, web_search
+from tools import common, llm_cli, llm_providers, web_search
 
 DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro"
@@ -141,8 +141,13 @@ def _post_chat(messages: list, tools=None, tool_choice=None) -> dict:
     )
 
 
-def build_llm() -> llm_providers.LlmProvider:
-    """Bind DeepSeek transport details behind the shared LLM interface."""
+def build_llm(approach: str = "requests") -> llm_providers.LlmProvider:
+    """Bind DeepSeek transport details behind the shared LLM interface.
+
+    DeepSeek ships no official Python SDK, so both approaches ride the same
+    ``requests`` transport; the ``approach`` argument exists only to match the
+    shared CLI harness's ``build_llm(approach_key)`` contract.
+    """
     return llm_providers.LlmProvider(
         name="DeepSeek",
         model=_model(),
@@ -151,150 +156,29 @@ def build_llm() -> llm_providers.LlmProvider:
     )
 
 
-
 # --------------------------------------------------------------------------- #
-# Approach runners (search-first vs model-driven)
+# CLI (shared harness: tools/llm_cli.py)
 # --------------------------------------------------------------------------- #
-def _run_grounded_approach(prompt: str, web_provider) -> None:
-    """Search with the bound web provider, then ask DeepSeek to answer.
-
-    The search-first mode: ``provider.run_search`` prints the banner, sources and
-    usage, then the results ground the answer.
-    """
-    runner = grounded_runner.LlmSearchRunner(build_llm(), web_provider)
-    print(f"\nAsking DeepSeek ({_model()})...")
-    answer = runner.search_first(prompt)
-    print("\n--- DeepSeek answer ---")
-    print(answer.text)
-
-
-def _run_tool_call_approach(prompt: str, web_provider, max_searches: int) -> None:
-    """Let DeepSeek drive up to ``max_searches`` web provider searches itself.
-
-    The prompt goes straight to the model through the shared driver
-    (``tool_call.run_tool_call``), which reuses ``_post_chat`` and prints the
-    per-search banner, sources and usage.
-    """
-    grounded_runner.LlmSearchRunner(build_llm(), web_provider).print_tool_call(
-        prompt, max_searches=max_searches
-    )
+SPEC = llm_cli.LlmCliSpec(
+    name="DeepSeek",
+    description="Test a web-search-grounded prompt against DeepSeek "
+    "via Tavily, Parallel or GLM.",
+    model=_model,
+    build_llm=build_llm,
+    web_providers=WEB_PROVIDERS,
+    default_web_provider=DEFAULT_WEB_PROVIDER,
+    web_provider_help="Web-search provider feeding DeepSeek "
+    "(default: %(default)s)",
+    supports_queries=True,
+)
 
 
-def approach_requests_chat(
-    prompt: str,
-    web_provider_name: str = DEFAULT_WEB_PROVIDER,
-    queries=None,
-    tool_call: bool = False,
-    max_searches: int = 1,
-    **search_options,
-) -> None:
-    """Provider via ``requests``, then a grounded DeepSeek answer.
-
-    With ``tool_call`` the prompt goes straight to DeepSeek, which drives the
-    ``requests``-based web provider search itself. The web provider is bound here, once,
-    so every level below receives a single object.
-    """
-    web_provider = web_search.bind_provider(
-        web_provider_name, approach="requests", queries=queries, **search_options
-    )
-    if tool_call:
-        _run_tool_call_approach(prompt, web_provider, max_searches)
-    else:
-        _run_grounded_approach(prompt, web_provider)
-
-
-def approach_sdk_chat(
-    prompt: str,
-    web_provider_name: str = DEFAULT_WEB_PROVIDER,
-    queries=None,
-    tool_call: bool = False,
-    max_searches: int = 1,
-    **search_options,
-) -> None:
-    """Provider via its SDK, then a grounded DeepSeek answer.
-
-    With ``tool_call`` the prompt goes straight to DeepSeek, which drives the
-    SDK-based web provider search itself. The web provider is bound here, once, so every
-    level below receives a single object.
-    """
-    web_provider = web_search.bind_provider(
-        web_provider_name, approach="sdk", queries=queries, **search_options
-    )
-    if tool_call:
-        _run_tool_call_approach(prompt, web_provider, max_searches)
-    else:
-        _run_grounded_approach(prompt, web_provider)
-
-
-# --------------------------------------------------------------------------- #
-# CLI
-# --------------------------------------------------------------------------- #
 def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Test a web-search-grounded prompt against DeepSeek "
-        "via Tavily, Parallel or GLM."
-    )
-    parser.add_argument(
-        "--prompt",
-        default=DEFAULT_PROMPT,
-        help="Question to answer (default: %(default)r)",
-    )
-    parser.add_argument(
-        "--web-provider",
-        choices=list(WEB_PROVIDERS),
-        default=DEFAULT_WEB_PROVIDER,
-        help="Web-search provider feeding DeepSeek (default: %(default)s)",
-    )
-    parser.add_argument(
-        "--approach",
-        choices=[
-            "requests-chat",
-            "sdk-chat",
-        ],
-        default="requests-chat",
-        help="Which implementation to exercise (default: %(default)s)",
-    )
-    parser.add_argument(
-        "--queries",
-        default=None,
-        help="Comma-separated keyword queries, used by the parallel web provider "
-        "only (default: the prompt itself)",
-    )
-    parser.add_argument(
-        "--tool-call",
-        action="store_true",
-        help="Let DeepSeek call the web search itself via a web_search tool: "
-        "the prompt goes straight to the model, which decides what to search "
-        "(default: search first, then ground the answer)",
-    )
-    parser.add_argument(
-        "--max-searches",
-        type=int,
-        default=1,
-        help="With --tool-call, how many web provider searches the model may run "
-        "before it must answer (default: %(default)s)",
-    )
-    web_search.add_search_option_arguments(parser)
-    return parser.parse_args()
+    return llm_cli.parse_arguments(SPEC)
 
 
 def main() -> int:
-    common.load_environment()
-    args = parse_arguments()
-    approaches = {
-        "requests-chat": approach_requests_chat,
-        "sdk-chat": approach_sdk_chat,
-    }
-    options = {
-        "web_provider": args.web_provider,
-        "queries": args.queries,
-        "tool_call": args.tool_call,
-        "max_searches": args.max_searches,
-        **web_search.search_option_values(args),
-    }
-
-    approaches[args.approach](args.prompt, **options)
-    return 0
+    return llm_cli.main(SPEC)
 
 
 if __name__ == "__main__":

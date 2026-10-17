@@ -260,6 +260,7 @@ class GlmProvider(providers.WebSearchProvider):
     """
 
     name = "glm"
+    label = "Z.ai (GLM web search)"
     default_max_results = DEFAULT_MAX_RESULTS
 
     def search(

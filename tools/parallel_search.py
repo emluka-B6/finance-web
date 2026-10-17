@@ -343,6 +343,7 @@ class ParallelProvider(providers.WebSearchProvider):
     """
 
     name = "parallel"
+    label = "Parallel"
     default_max_results = 10
 
     def search(

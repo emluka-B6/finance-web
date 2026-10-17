@@ -52,30 +52,49 @@ def environment_value(name: str, default: str = "") -> str:
     return os.environ.get(name, default)
 
 
+def import_sdk_class(
+    module_name: str,
+    attr_name: str,
+    package: str,
+    error: type[BaseException] = SystemExit,
+):
+    """Import an SDK client class, hinting at the pip install if it is missing.
+
+    ``module_name``/``attr_name`` name the client class (``"tavily"``,
+    ``"TavilyClient"``) and ``package`` is the pip name used in the hint.
+    ``error`` selects the exception type: the CLIs terminate with ``SystemExit``,
+    while long-running hosts (the server) raise ``RuntimeError`` so a missing
+    SDK degrades a feature instead of killing the process.
+    """
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError as exc:
+        raise error(
+            f"The '{package}' package is not installed. "
+            f"Install it with: pip install {package}"
+        ) from exc
+    return getattr(module, attr_name)
+
+
 def build_sdk_client(
     module_name: str,
     attr_name: str,
     package: str,
     api_key: str,
     api_key_name: str,
+    error: type[BaseException] = SystemExit,
 ):
     """Build an SDK client, hinting at the pip install if the SDK is missing.
 
     ``module_name``/``attr_name`` name the client class (``"tavily"``,
     ``"TavilyClient"``); ``package`` is the pip name used in the hint, and
     ``api_key_name`` is the environment-variable name used in the key error.
+    ``error`` is forwarded to :func:`import_sdk_class` (see above).
     """
-    try:
-        module = importlib.import_module(module_name)
-    except ImportError as exc:
-        raise SystemExit(
-            f"The '{package}' package is not installed. "
-            f"Install it with: pip install {package}"
-        ) from exc
-
     if not api_key:
         raise RuntimeError(f"{api_key_name} is not set. Add it to .env first.")
-    return getattr(module, attr_name)(api_key=api_key)
+    client_class = import_sdk_class(module_name, attr_name, package, error=error)
+    return client_class(api_key=api_key)
 
 
 def post_json(

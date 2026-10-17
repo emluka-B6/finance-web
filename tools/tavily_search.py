@@ -214,6 +214,7 @@ class TavilyProvider(providers.WebSearchProvider):
     """
 
     name = "tavily"
+    label = "Tavily"
     default_max_results = 5
 
     def search(

@@ -28,6 +28,13 @@ overridden at runtime from the Settings page (in-memory, per-process):
 """
 import os
 
+# The external web-search providers are owned by the ``tools`` package registry;
+# their labels are read from there so adding a provider in ``tools`` makes it
+# appear on the Settings page without touching this module. Only "native" (the
+# OpenAI built-in tool) is defined here, because it is a property of the LLM
+# endpoint rather than of a search provider.
+from tools import web_search as _tools_web_search
+
 LLM_USE_WEB_SEARCH = os.environ.get("LLM_USE_WEB_SEARCH", "1").lower() in ("1", "true", "yes")
 
 # Web-search providers offered in the Settings page. "native" is OpenAI's own
@@ -36,9 +43,10 @@ LLM_USE_WEB_SEARCH = os.environ.get("LLM_USE_WEB_SEARCH", "1").lower() in ("1", 
 # results the model fetches itself through the shared tool-call driver.
 LLM_WEB_PROVIDERS = {
     "native": {"label": "OpenAI (built-in web search)"},
-    "tavily": {"label": "Tavily"},
-    "parallel": {"label": "Parallel"},
-    "glm": {"label": "Z.ai (GLM web search)"},
+    **{
+        provider.name: {"label": provider.label or provider.name}
+        for provider in _tools_web_search.PROVIDERS.values()
+    },
 }
 
 # Environment default for the web-search provider, used until the Settings page
@@ -75,18 +83,29 @@ def validate_web_provider(provider, web_provider):
     """Raise ``ValueError`` unless ``web_provider`` can back ``provider``.
 
     ``native`` is OpenAI's own Responses API web-search tool, so it only exists
-    on the OpenAI endpoint: DeepSeek and Z.ai ship no equivalent tool and must
-    search through an external provider instead. The external providers
-    (``tavily``/``parallel``/``glm``) work with any LLM provider.
+    on LLM providers whose registry entry declares ``native_web_search`` (the
+    server's ``llm.LLM_PROVIDERS``); the others must search through an external
+    provider instead. The external providers (``tavily``/``parallel``/``glm``,
+    from the ``tools`` registry) work with any LLM provider.
     """
     if web_provider not in LLM_WEB_PROVIDERS:
         raise ValueError(f"Unknown web search provider: {web_provider!r}")
-    if web_provider == NATIVE_WEB_PROVIDER and provider != NATIVE_WEB_PROVIDER_LLM:
+    if web_provider == NATIVE_WEB_PROVIDER and not _llm_supports_native(provider):
         raise ValueError(
             f"The {NATIVE_WEB_PROVIDER!r} web search provider is OpenAI's "
             f"built-in tool and cannot be used with the {provider!r} LLM "
             "provider; choose an external provider (tavily, parallel or glm)."
         )
+
+
+def _llm_supports_native(provider):
+    """Whether the LLM provider's registry entry declares a native search tool."""
+    # Imported on demand: ``llm.py`` imports this module for the web-search
+    # settings, so a module-level import here would be circular.
+    from . import llm
+
+    entry = llm.LLM_PROVIDERS.get(provider) or {}
+    return bool(entry.get("native_web_search"))
 
 
 def set_llm_web_provider(provider):

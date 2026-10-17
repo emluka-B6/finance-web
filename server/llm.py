@@ -25,13 +25,13 @@ overridden at runtime from the Settings page (in-memory, per-process):
 The web-search settings (``LLM_USE_WEB_SEARCH``, ``LLM_WEB_PROVIDER`` and
 ``LLM_MAX_SEARCHES``) are documented in ``llm_web.py``.
 """
-import importlib
 import os
 
 # The request helpers are shared with the comparison CLIs in ``tools`` so the
 # server does not keep a second copy of the plumbing; project root is on
 # sys.path at runtime (the app is launched with ``python -m server.app``), so the
 # ``tools`` package import resolves.
+#   * tools/common.py           -- SDK class import with a pip-install hint.
 #   * tools/llm_chat.py         -- OpenAI-compatible chat-completions requests.
 #   * tools/llm_responses.py    -- OpenAI Responses API requests (web search).
 #   * tools/openai_responses.py -- Responses API payload parsing (text, URLs).
@@ -42,6 +42,7 @@ import os
 #   * tools/grounded_runner.py  -- the provider-neutral search/tool-call runner.
 #   * tools/llm_providers.py    -- the LLM adapter the runner drives.
 from tools import (
+    common,
     grounded_runner,
     llm_chat,
     llm_providers,
@@ -57,19 +58,33 @@ from tools import (
 # module's own.
 from .llm_web import get_llm_max_searches, get_llm_web_provider, set_web_settings
 
-LLM_API_KEY_DICT = {
-    "openai": os.environ.get("OPENAI_API_KEY"),
-    "deepseek": os.environ.get("DEEPSEEK_API_KEY"),
-    "zai": os.environ.get("ZAI_API_KEY")
-}
 # LLM providers offered in the Settings page. Each is OpenAI-compatible and
 # pins the base URL to the selected provider, so picking a provider in the UI
-# automatically selects the right endpoint.
+# automatically selects the right endpoint. Every provider fact lives in its
+# single registry entry, so adding a provider means adding one dict here:
+#
+#   * label              -- display name used in the UI and console output.
+#   * base_url           -- the OpenAI-compatible endpoint base.
+#   * models             -- the models offered in the Settings page (the first
+#                           is the provider default).
+#   * api_key_env        -- the environment variable carrying the API key.
+#   * sdk                -- ``(module, class, pip-package)`` for the official
+#                           SDK, or ``None`` when the provider ships none and
+#                           chat turns fall back to the shared ``requests``
+#                           helper (DeepSeek).
+#   * sdk_base_url       -- whether the SDK client accepts ``base_url=``
+#                           (OpenAI does; Z.ai's client does not need it).
+#   * native_web_search  -- whether the provider offers a built-in web-search
+#                           tool (drives ``llm_web.validate_web_provider``).
 LLM_PROVIDERS = {
     "openai": {
         "label": "OpenAI",
         "base_url": "https://api.openai.com/v1",
         "models": [ "gpt-4o", "gpt-5-mini", "gpt-5", "gpt-5.4-nano", "gpt-5.4-mini", "gpt-5.4"],
+        "api_key_env": "OPENAI_API_KEY",
+        "sdk": ("openai", "OpenAI", "openai"),
+        "sdk_base_url": True,
+        "native_web_search": True,
     },
     "deepseek": {
         "label": "DeepSeek",
@@ -79,20 +94,27 @@ LLM_PROVIDERS = {
         # are reasoning models that spend a long time in reasoning_content
         # before emitting the final answer, so they need a generous timeout.
         "models": ["deepseek-chat", "deepseek-flash", "deepseek-v4-pro"],
+        "api_key_env": "DEEPSEEK_API_KEY",
+        # DeepSeek ships no official Python SDK (its API is OpenAI-compatible).
+        "sdk": None,
+        "sdk_base_url": False,
+        "native_web_search": False,
     },
     "zai": {
         "label": "Z.ai",
         "base_url": "https://api.z.ai/api/paas/v4",
         "models": ["glm-4.7-plus", "glm-5", "glm-5.1", "glm-5.2", "glm-5.3-flash", "glm-5.3"],
+        "api_key_env": "ZAI_API_KEY",
+        "sdk": ("zai", "ZaiClient", "zai-sdk"),
+        "sdk_base_url": False,
+        "native_web_search": False,
     },
 }
 
 # Environment defaults, used until the Settings page overrides them.
-# _ENV_PROVIDER = os.environ.get("LLM_PROVIDER", "deepseek")
-# _ENV_MODEL = os.environ.get("LLM_MODEL", "deepseek-chat")
 _ENV_PROVIDER = os.environ.get("LLM_PROVIDER", "zai")
 _ENV_MODEL = os.environ.get("LLM_MODEL", "glm-5")
-LLM_API_KEY = LLM_API_KEY_DICT.get(_ENV_PROVIDER) or os.environ.get("LLM_API_KEY")
+LLM_API_KEY = os.environ.get(LLM_PROVIDERS[_ENV_PROVIDER]["api_key_env"]) or os.environ.get("LLM_API_KEY")
 
 # Runtime overrides set via the Settings page (in-memory "python variables").
 # When None, the environment defaults above are used.
@@ -126,8 +148,11 @@ def get_llm_base_url():
     return LLM_PROVIDERS[get_llm_provider()]["base_url"]
 
 def get_configured_api_key(provider):
-    """Return the API key for the specified provider."""
-    return LLM_API_KEY_DICT.get(provider, None)
+    """Return the API key for the specified provider (from its registry env var)."""
+    entry = LLM_PROVIDERS.get(provider)
+    if entry is None:
+        return None
+    return os.environ.get(entry["api_key_env"])
 
 def set_llm_settings(provider, model, web_provider=None, max_searches=None):
     """Override the LLM defaults selected in the Settings page.
@@ -188,51 +213,41 @@ def _require_api_key():
     return api_key
 
 
-def _import_sdk_client(module_name, attr_name, package):
-    """Import an SDK client class, hinting at the pip install if it is missing.
+def _sdk_chat_turn(entry, messages, tools=None, tool_choice=None):
+    """One chat turn via the provider's official SDK (single shared body).
 
-    Mirrors ``tools/common.build_sdk_client``, but raises ``RuntimeError`` (an
-    ``Exception``) rather than ``SystemExit``: a missing SDK should degrade the
-    WIG20 lookup to its plain-chat fallback instead of terminating the scheduler
-    thread or the request.
+    Both SDK-backed providers (OpenAI, Z.ai) differ only in the client class and
+    whether it takes ``base_url`` -- both facts live in the provider registry
+    entry. The assistant message is flattened by the shared
+    ``llm_chat.chat_message_dict`` (Z.ai's models cannot be dumped; see
+    ``tools/llm_chat.py``).
     """
-    try:
-        module = importlib.import_module(module_name)
-    except ImportError as exc:
-        raise RuntimeError(
-            f"The '{package}' package is not installed. "
-            f"Install it with: pip install {package}"
-        ) from exc
-    return getattr(module, attr_name)
-
-
-def _chat_turn_sdk_openai(messages, tools=None, tool_choice=None):
-    """One OpenAI chat turn via the official ``openai`` SDK."""
-    client = _import_sdk_client("openai", "OpenAI", "openai")(
-        api_key=_require_api_key(), base_url=get_llm_base_url()
-    )
-    kwargs = {"tools": tools, "tool_choice": tool_choice or "auto"} if tools else {}
-    response = client.chat.completions.create(
-        model=get_llm_model(), messages=messages, **kwargs
-    )
-    return response.choices[0].message.model_dump()
-
-
-def _chat_turn_sdk_zai(messages, tools=None, tool_choice=None):
-    """One Z.ai chat turn via the official ``zai-sdk``.
-
-    The typed SDK message is flattened by the shared
-    ``llm_chat.chat_message_dict`` (Z.ai's models cannot be dumped), which
-    ``tools/glm.py`` uses for its own SDK chat turn.
-    """
-    client = _import_sdk_client("zai", "ZaiClient", "zai-sdk")(
-        api_key=_require_api_key()
-    )
+    module_name, attr_name, package = entry["sdk"]
+    # A RuntimeError (not SystemExit) so a missing SDK degrades the lookup
+    # instead of terminating the scheduler thread or the request.
+    client_class = common.import_sdk_class(module_name, attr_name, package,
+                                           error=RuntimeError)
+    client_kwargs = {"base_url": get_llm_base_url()} if entry["sdk_base_url"] else {}
+    client = client_class(api_key=_require_api_key(), **client_kwargs)
     kwargs = {"tools": tools, "tool_choice": tool_choice or "auto"} if tools else {}
     response = client.chat.completions.create(
         model=get_llm_model(), messages=messages, stream=False, **kwargs
     )
     return llm_chat.chat_message_dict(response.choices[0].message)
+
+
+def _chat_turn_sdk_openai(messages, tools=None, tool_choice=None):
+    """One OpenAI chat turn via the official ``openai`` SDK."""
+    return _sdk_chat_turn(
+        LLM_PROVIDERS["openai"], messages, tools=tools, tool_choice=tool_choice
+    )
+
+
+def _chat_turn_sdk_zai(messages, tools=None, tool_choice=None):
+    """One Z.ai chat turn via the official ``zai-sdk``."""
+    return _sdk_chat_turn(
+        LLM_PROVIDERS["zai"], messages, tools=tools, tool_choice=tool_choice
+    )
 
 
 def _chat_turn_requests(messages, tools=None, tool_choice=None):
@@ -293,7 +308,7 @@ def _llm_provider():
         model=get_llm_model(),
         answer_messages=_answer_messages,
         chat_turn=_chat_turn,
-        supports_native_search=provider == "openai",
+        supports_native_search=LLM_PROVIDERS[provider]["native_web_search"],
     )
 
 

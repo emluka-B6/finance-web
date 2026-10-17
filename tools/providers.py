@@ -42,6 +42,9 @@ class WebSearchProvider(ABC):
 
     #: Provider key used on the command line (``--web-provider``).
     name: str = ""
+    #: Human-readable label shown in UIs (the server Settings page derives its
+    #: web-provider options from these, so a new provider needs no server edit).
+    label: str = ""
     #: Result cap used when the caller does not pass an explicit ``max_results``.
     default_max_results: int = 5
 
