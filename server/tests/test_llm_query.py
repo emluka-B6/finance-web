@@ -1,16 +1,20 @@
-"""Tests for the shared-helper delegation in ``server/llm.py``.
+"""Tests for the shared-helper delegation in ``server/llm.py``/``llm_web.py``.
 
 The server no longer builds request bodies itself: a chat turn goes through the
 selected provider's SDK where one exists (DeepSeek falls back to the shared
 ``tools.llm_chat`` helper), the native web search to ``tools.llm_responses`` +
 ``tools.openai_responses``, and the external web providers to the shared
 tool-call driver. These tests pin that wiring without any network by stubbing
-the shared helpers.
+the shared helpers. The chat turns and the web-search query paths live in
+``llm.py``, while the web-search settings (provider selection, search budget)
+live in ``llm_web.py``, so each test patches the module that owns the state it
+changes.
 """
 
 import pytest
 
 import server.llm as llm
+import server.llm_web as llm_web
 
 
 # --------------------------------------------------------------------------- #
@@ -73,7 +77,7 @@ def test_query_with_web_search_delegates_and_parses(monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", "openai")
     monkeypatch.setattr(llm, "_selected_model", "gpt-5")
     monkeypatch.setattr(llm, "_selected_api_key", "sk-test")
-    monkeypatch.setattr(llm, "_selected_web_provider", None)
+    monkeypatch.setattr(llm_web, "_selected_web_provider", None)
 
     payload = {
         "output_text": '["PKO.WA"]',
@@ -129,7 +133,7 @@ def test_query_with_web_search_delegates_and_parses(monkeypatch):
 
 def test_query_with_web_search_rejects_non_openai(monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", "zai")
-    monkeypatch.setattr(llm, "_selected_web_provider", None)
+    monkeypatch.setattr(llm_web, "_selected_web_provider", None)
 
     def fail(*args, **kwargs):  # pragma: no cover - must not be called
         raise AssertionError("must not call the API for a non-OpenAI endpoint")
@@ -145,8 +149,8 @@ def test_query_with_web_search_rejects_non_openai(monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", "zai")
-    monkeypatch.setattr(llm, "_selected_web_provider", "tavily")
-    monkeypatch.setattr(llm, "_selected_max_searches", None)
+    monkeypatch.setattr(llm_web, "_selected_web_provider", "tavily")
+    monkeypatch.setattr(llm_web, "_selected_max_searches", None)
 
     seen = {}
 
@@ -173,8 +177,8 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch)
 
 
 def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
-    monkeypatch.setattr(llm, "_selected_web_provider", "parallel")
-    monkeypatch.setattr(llm, "_selected_max_searches", 4)
+    monkeypatch.setattr(llm_web, "_selected_web_provider", "parallel")
+    monkeypatch.setattr(llm_web, "_selected_max_searches", 4)
 
     seen = {}
 
@@ -192,19 +196,19 @@ def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
 def test_validate_web_provider_rejects_native_for_non_openai_provider():
     # The native tool is OpenAI's own; DeepSeek has no such surface.
     with pytest.raises(ValueError, match="cannot be used with the 'deepseek'"):
-        llm.validate_web_provider("deepseek", "native")
+        llm_web.validate_web_provider("deepseek", "native")
     with pytest.raises(ValueError, match="cannot be used with the 'zai'"):
-        llm.validate_web_provider("zai", "native")
+        llm_web.validate_web_provider("zai", "native")
 
     # OpenAI itself can use it, and the external providers work with anyone.
-    llm.validate_web_provider("openai", "native")
-    llm.validate_web_provider("deepseek", "tavily")
-    llm.validate_web_provider("zai", "glm")
+    llm_web.validate_web_provider("openai", "native")
+    llm_web.validate_web_provider("deepseek", "tavily")
+    llm_web.validate_web_provider("zai", "glm")
 
 
 def test_validate_web_provider_rejects_unknown_name():
     with pytest.raises(ValueError, match="Unknown web search provider"):
-        llm.validate_web_provider("openai", "bogus")
+        llm_web.validate_web_provider("openai", "bogus")
 
 
 def test_recording_provider_collects_normalized_sources():

@@ -3,12 +3,13 @@ WIG20 index constituents management.
 
 Queries the current list of WIG20 companies from an LLM (see ``llm.py``),
 caches the result on disk, and refreshes it on a daily schedule. If the LLM or
-the network is unavailable, it falls back to a hardcoded last-known list so
-the table always renders something.
+the network is unavailable, it falls back to a hardcoded last-known list so the
+table always renders something.
 
-The generic LLM client (providers, models, API key, web search) lives in
-``llm.py`` and is reused by other features; this module keeps only what is
-specific to WIG20 tickers plus the daily refresh scheduler.
+The generic LLM client (providers, models, API key, the web-search query paths)
+lives in ``llm.py`` and the web-search settings/providers it can use in
+``llm_web.py``; both are reused by other features, while this module keeps only
+what is specific to WIG20 tickers plus the daily refresh scheduler.
 
 Configuration (WIG20-specific):
 
@@ -26,12 +27,12 @@ import time
 from datetime import datetime, timedelta
 
 from .llm import (
-    LLM_USE_WEB_SEARCH,
     get_llm_api_key,
     get_llm_model,
     _query_chat,
     _query_with_web_search,
 )
+from .llm_web import LLM_USE_WEB_SEARCH
 
 # --- Fallback (last known) WIG20 constituents --------------------------------
 DEFAULT_WIG20_TICKERS = [

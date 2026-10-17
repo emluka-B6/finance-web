@@ -7,14 +7,16 @@ from misc.extensions import ALREADY_ADDED, DB_ERROR, db
 from misc.alchemy_db import AlchemyDb, Role
 from .llm import (
     LLM_PROVIDERS,
-    LLM_WEB_PROVIDERS,
-    MAX_SEARCHES_LIMIT,
     get_llm_provider,
     get_llm_model,
-    get_llm_web_provider,
-    get_llm_max_searches,
     set_llm_settings,
     set_llm_api_key,
+)
+from .llm_web import (
+    LLM_WEB_PROVIDERS,
+    MAX_SEARCHES_LIMIT,
+    get_llm_web_provider,
+    get_llm_max_searches,
 )
 
 # refering to url from different module is url_for("user.add")

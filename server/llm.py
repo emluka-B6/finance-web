@@ -4,11 +4,13 @@ Generic LLM client (OpenAI-compatible API).
 Central place for LLM provider/model configuration and request helpers so any
 feature (not just the WIG20 constituents lookup) can talk to an LLM.
 
-Only the configuration and provider selection live here; the actual HTTP
-requests and Responses API payload parsing are delegated to the shared helpers
-in ``tools`` (``llm_chat``/``llm_responses``/``openai_responses``) so the server
-does not keep a second copy of that plumbing, and the external web-search
-providers are reached through the shared ``web_search``/``tool_call`` modules.
+Provider/model/API-key configuration and every request helper live here: the
+chat turns and the web-search query paths (OpenAI's native Responses API tool or
+an external provider the model drives itself). The HTTP requests are delegated
+to the shared helpers in ``tools`` so the server does not keep a second copy of
+that plumbing, and the web-search *settings* (which providers are offered, how
+they are validated, the search budget) live in ``llm_web.py``, which this module
+reads them from.
 
 Configuration is driven by environment variables (used as defaults) and can be
 overridden at runtime from the Settings page (in-memory, per-process):
@@ -19,35 +21,29 @@ overridden at runtime from the Settings page (in-memory, per-process):
                   - deepseek: https://api.deepseek.com/v1
                   - zai:      https://api.z.ai/api/paas/v4
     LLM_MODEL     Model name. Defaults to the first model of the provider.
-    LLM_USE_WEB_SEARCH  "1"/"true" to use web search for the WIG20 lookup.
-                  Defaults to enabled; when disabled the lookup goes straight
-                  to the plain chat call.
-    LLM_WEB_PROVIDER  Web-search provider, also selectable on the Settings page:
-                  - native: OpenAI's own Responses API web-search tool; only
-                    valid with the ``openai`` provider (DeepSeek and Z.ai have
-                    no native tool), and rejected for the others.
-                  - tavily / parallel / glm: an external provider (from
-                    ``tools``) the model calls itself through the shared
-                    tool-call driver, using the provider's SDK.
-                  Defaults to ``native``.
-    LLM_MAX_SEARCHES  Model-driven search budget: how many times the model may
-                  call the search tool before it must answer (the tools'
-                  ``--max-searches``). Defaults to 1; the Settings page accepts
-                  1-10.
+
+The web-search settings (``LLM_USE_WEB_SEARCH``, ``LLM_WEB_PROVIDER`` and
+``LLM_MAX_SEARCHES``) are documented in ``llm_web.py``.
 """
 import importlib
 import os
 
-# The HTTP request and payload-parsing helpers are shared with the comparison
-# CLIs in ``tools`` so the server does not keep a second copy of the plumbing;
-# project root is on sys.path at runtime (the app is launched with
-# ``python -m server.app``), so the ``tools`` package import resolves.
+# The request helpers are shared with the comparison CLIs in ``tools`` so the
+# server does not keep a second copy of the plumbing; project root is on
+# sys.path at runtime (the app is launched with ``python -m server.app``), so the
+# ``tools`` package import resolves.
 #   * tools/llm_chat.py         -- OpenAI-compatible chat-completions requests.
 #   * tools/llm_responses.py    -- OpenAI Responses API requests (web search).
 #   * tools/openai_responses.py -- Responses API payload parsing (text, URLs).
 #   * tools/web_search.py       -- external web-search provider registry/binding.
 #   * tools/tool_call.py        -- the model-driven (tool-call) search driver.
 from tools import llm_chat, llm_responses, openai_responses, tool_call, web_search
+
+# The web-search settings: which providers are offered, how a selection is
+# validated against the current LLM provider, and the model-driven search
+# budget. Only those settings live there; the query paths below are this
+# module's own.
+from .llm_web import get_llm_max_searches, get_llm_web_provider, set_web_settings
 
 LLM_API_KEY_DICT = {
     "openai": os.environ.get("OPENAI_API_KEY"),
@@ -92,38 +88,6 @@ _selected_provider = None
 _selected_model = None
 _selected_api_key = None
 
-LLM_USE_WEB_SEARCH = os.environ.get("LLM_USE_WEB_SEARCH", "1").lower() in ("1", "true", "yes")
-
-# Web-search providers offered in the Settings page. "native" is OpenAI's own
-# Responses API web-search tool (see ``_query_with_native_web_search``); the
-# rest are the external providers registered in ``tools/web_search.py``, whose
-# results the model fetches itself through the shared tool-call driver.
-LLM_WEB_PROVIDERS = {
-    "native": {"label": "OpenAI (built-in web search)"},
-    "tavily": {"label": "Tavily"},
-    "parallel": {"label": "Parallel"},
-    "glm": {"label": "Z.ai (GLM web search)"},
-}
-
-# Environment default for the web-search provider, used until the Settings page
-# overrides it (in-memory, like the provider/model above).
-_ENV_WEB_PROVIDER = os.environ.get("LLM_WEB_PROVIDER", "native")
-_selected_web_provider = None
-
-# The only LLM provider offering a native (built-in) web-search tool; the
-# external providers work with any of them.
-NATIVE_WEB_PROVIDER = "native"
-NATIVE_WEB_PROVIDER_LLM = "openai"
-
-# Model-driven search budget (the tools' ``--max-searches``): how many times the
-# model may call the provider before it must answer. The limit bounds the
-# Settings page input so a typo cannot request a runaway number of billed
-# searches.
-DEFAULT_MAX_SEARCHES = 1
-MAX_SEARCHES_LIMIT = 10
-_ENV_MAX_SEARCHES = os.environ.get("LLM_MAX_SEARCHES", str(DEFAULT_MAX_SEARCHES))
-_selected_max_searches = None
-
 
 def get_llm_provider():
     """Return the selected LLM provider key (runtime override or env default).
@@ -165,29 +129,25 @@ def set_llm_settings(provider, model, web_provider=None, max_searches=None):
 
     Raises ``ValueError`` for an unknown provider/model, an unsupported
     provider/web-provider pair, or an out-of-range ``max_searches``.
+
+    The web-search settings are stored by ``llm_web.set_web_settings`` (see
+    ``llm_web.py``).
     """
-    global _selected_provider, _selected_model, _selected_web_provider
-    global _selected_max_searches, LLM_API_KEY
+    global _selected_provider, _selected_model, LLM_API_KEY
 
     if provider not in LLM_PROVIDERS:
         raise ValueError(f"Unknown LLM provider: {provider!r}")
     if model not in LLM_PROVIDERS[provider]["models"]:
         raise ValueError(f"Unknown model {model!r} for provider {provider!r}")
 
-    web_provider = get_llm_web_provider() if web_provider is None else web_provider
-    validate_web_provider(provider, web_provider)
-    max_searches = (
-        get_llm_max_searches()
-        if max_searches is None
-        else _coerce_max_searches(max_searches)
-    )
+    # Validates both web-search values before storing either, so a rejected
+    # pair/budget leaves the web settings untouched as well.
+    set_web_settings(provider, web_provider, max_searches)
 
     LLM_API_KEY = get_configured_api_key(provider)
     print(f"LLM_API_KEY set to: {LLM_API_KEY}")
     _selected_provider = provider
     _selected_model = model
-    _selected_web_provider = web_provider
-    _selected_max_searches = max_searches
 
 
 def get_llm_api_key():
@@ -203,82 +163,6 @@ def set_llm_api_key(api_key):
     """
     global _selected_api_key
     _selected_api_key = (api_key or "").strip() or None
-
-
-def get_llm_web_provider():
-    """Return the selected web-search provider key (runtime override or env).
-
-    Normalized to lowercase so a stale/typo'd ``LLM_WEB_PROVIDER`` value cannot
-    trip the ``LLM_WEB_PROVIDERS`` lookup.
-    """
-    provider = _selected_web_provider or _ENV_WEB_PROVIDER
-    return (provider or "").strip().lower()
-
-
-def validate_web_provider(provider, web_provider):
-    """Raise ``ValueError`` unless ``web_provider`` can back ``provider``.
-
-    ``native`` is OpenAI's own Responses API web-search tool, so it only exists
-    on the OpenAI endpoint: DeepSeek and Z.ai ship no equivalent tool and must
-    search through an external provider instead. The external providers
-    (``tavily``/``parallel``/``glm``) work with any LLM provider.
-    """
-    if web_provider not in LLM_WEB_PROVIDERS:
-        raise ValueError(f"Unknown web search provider: {web_provider!r}")
-    if web_provider == NATIVE_WEB_PROVIDER and provider != NATIVE_WEB_PROVIDER_LLM:
-        raise ValueError(
-            f"The {NATIVE_WEB_PROVIDER!r} web search provider is OpenAI's "
-            f"built-in tool and cannot be used with the {provider!r} LLM "
-            "provider; choose an external provider (tavily, parallel or glm)."
-        )
-
-
-def set_llm_web_provider(provider):
-    """Override the web-search provider selected in the Settings page.
-
-    Validated against the currently selected LLM provider (see
-    :func:`validate_web_provider`). Raises ``ValueError``.
-    """
-    global _selected_web_provider
-    validate_web_provider(get_llm_provider(), provider)
-    _selected_web_provider = provider
-
-
-def _coerce_max_searches(value):
-    """Return ``value`` as an in-range search budget, or raise ``ValueError``."""
-    try:
-        searches = int(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"Max searches must be a whole number: {value!r}") from None
-    if not 1 <= searches <= MAX_SEARCHES_LIMIT:
-        raise ValueError(
-            f"Max searches must be between 1 and {MAX_SEARCHES_LIMIT}: {searches}"
-        )
-    return searches
-
-
-def get_llm_max_searches():
-    """Return the model-driven search budget (runtime override or env default).
-
-    An unparsable environment value falls back to ``DEFAULT_MAX_SEARCHES`` so a
-    typo cannot stop the lookup from running.
-    """
-    if _selected_max_searches is not None:
-        return _selected_max_searches
-    try:
-        return _coerce_max_searches(_ENV_MAX_SEARCHES)
-    except ValueError:
-        return DEFAULT_MAX_SEARCHES
-
-
-def set_llm_max_searches(max_searches):
-    """Override the search budget selected in the Settings page.
-
-    Raises ``ValueError`` when ``max_searches`` is not a whole number between 1
-    and ``MAX_SEARCHES_LIMIT``.
-    """
-    global _selected_max_searches
-    _selected_max_searches = _coerce_max_searches(max_searches)
 
 
 # --------------------------------------------------------------------------- #
@@ -384,6 +268,12 @@ def _query_chat(prompt):
     return message.get("content") or ""
 
 
+# --------------------------------------------------------------------------- #
+# Web-search query paths (native Responses API, or model-driven external tool)
+# --------------------------------------------------------------------------- #
+# The web-search settings (which provider, which budget) come from ``llm_web``;
+# these are the requests that use them.
+#
 # The Responses API payload parsing is shared with tools/gpt.py via
 # ``tools/openai_responses.py``; these aliases keep the module's existing
 # ``_extract_urls``/``_source_entry``/``_extract_response_text`` names (used by
@@ -487,3 +377,4 @@ def _query_with_native_web_search(prompt):
     cited, searched = openai_responses.extract_sources(data)
     content = openai_responses.extract_response_text(data)
     return content, cited, searched
+
