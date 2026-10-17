@@ -149,17 +149,27 @@ def test_query_with_web_search_rejects_non_openai(monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", "zai")
+    monkeypatch.setattr(llm, "_selected_model", "glm-5")
     monkeypatch.setattr(llm_web, "_selected_web_provider", "tavily")
     monkeypatch.setattr(llm_web, "_selected_max_searches", None)
 
     seen = {}
+    chat_calls = []
+
+    def fake_chat_turn(messages, tools=None, tool_choice=None):
+        chat_calls.append((messages, tools, tool_choice))
+        return {"role": "assistant", "content": "ok"}
 
     def fake_answer(prompt, chat, provider, max_searches=1):
         seen.update(
             prompt=prompt, chat=chat, provider=provider, max_searches=max_searches
         )
+        # The runner passes its adapter's ``chat`` method, which must forward to
+        # this module's chat turn (auth/URL/model stay in the server).
+        seen["chat_result"] = chat([{"role": "user", "content": "echo"}])
         return '["PKO.WA"]'
 
+    monkeypatch.setattr(llm, "_chat_turn", fake_chat_turn)
     monkeypatch.setattr(llm.tool_call, "answer_with_tool_call", fake_answer)
 
     content, cited, searched = llm._query_with_web_search("WIG20?")
@@ -169,7 +179,8 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch)
     assert cited == []
     assert searched == []
     assert seen["prompt"] == "WIG20?"
-    assert seen["chat"] is llm._chat_turn
+    assert seen["chat_result"] == {"role": "assistant", "content": "ok"}
+    assert chat_calls == [([{"role": "user", "content": "echo"}], None, None)]
     assert seen["provider"].name == "tavily"
     assert seen["provider"].approach == "sdk"
     # The default budget is one search.

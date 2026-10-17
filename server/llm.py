@@ -36,8 +36,20 @@ import os
 #   * tools/llm_responses.py    -- OpenAI Responses API requests (web search).
 #   * tools/openai_responses.py -- Responses API payload parsing (text, URLs).
 #   * tools/web_search.py       -- external web-search provider registry/binding.
-#   * tools/tool_call.py        -- the model-driven (tool-call) search driver.
-from tools import llm_chat, llm_responses, openai_responses, tool_call, web_search
+#   * tools/tool_call.py        -- the model-driven (tool-call) search driver
+#                                  (kept importable here for the tests that
+#                                  patch the shared driver).
+#   * tools/grounded_runner.py  -- the provider-neutral search/tool-call runner.
+#   * tools/llm_providers.py    -- the LLM adapter the runner drives.
+from tools import (
+    grounded_runner,
+    llm_chat,
+    llm_providers,
+    llm_responses,
+    openai_responses,
+    tool_call,
+    web_search,
+)
 
 # The web-search settings: which providers are offered, how a selection is
 # validated against the current LLM provider, and the model-driven search
@@ -257,6 +269,34 @@ def _chat_turn(messages, tools=None, tool_choice=None):
     return _chat_turn_requests(messages, tools=tools, tool_choice=tool_choice)
 
 
+def _answer_messages(messages):
+    """Answer pre-built messages through the selected provider's chat turn.
+
+    ``LlmProvider`` requires the callable even though the server only uses the
+    tool-call flow (``LlmSearchRunner.tool_call`` calls ``LlmProvider.chat``);
+    this is its plain, non-tool counterpart.
+    """
+    return _chat_turn(messages).get("content") or ""
+
+
+def _llm_provider():
+    """Bind the selected provider/model behind the shared ``LlmProvider``.
+
+    ``LlmSearchRunner`` drives this adapter, exactly as the ``tools`` wrapper
+    CLIs do. ``name`` is the human-readable provider label; the server never
+    prints the CLI banners that use it (it calls ``tool_call``, not
+    ``print_tool_call``).
+    """
+    provider = get_llm_provider()
+    return llm_providers.LlmProvider(
+        name=LLM_PROVIDERS[provider]["label"],
+        model=get_llm_model(),
+        answer_messages=_answer_messages,
+        chat_turn=_chat_turn,
+        supports_native_search=provider == "openai",
+    )
+
+
 def _query_chat(prompt):
     """Plain chat-completions call (no web search).
 
@@ -286,10 +326,10 @@ _extract_response_text = openai_responses.extract_response_text
 class _RecordingBoundProvider(web_search.BoundProvider):
     """A bound provider that records the sources each search returns.
 
-    ``tool_call.answer_with_tool_call`` returns only the final answer text, but
-    the WIG20 diagnostics also want the pages that were read. Recording them as
-    the provider normalises each search keeps that data without changing the
-    shared driver.
+    ``LlmSearchRunner.tool_call`` returns only the final answer text, but the
+    WIG20 diagnostics also want the pages that were read. Recording them as the
+    provider normalises each search keeps that data without changing the shared
+    runner or driver.
     """
 
     def __init__(self, *args, **kwargs):
@@ -316,11 +356,15 @@ def _bind_recording_provider(web_provider):
 def _query_with_external_web_search(prompt):
     """Let the model search an external provider itself, then return the answer.
 
-    The provider is called through its SDK, and the model drives the search via
-    the shared tool-call driver (``tools/tool_call.py``): the results are not
-    fetched first and passed in as context ("grounded" mode is deliberately not
-    used here). The model may run up to ``get_llm_max_searches()`` searches
-    (configured on the Settings page) before it must answer.
+    The provider is called through its SDK, and the exchange is orchestrated by
+    the shared grounded runner (``tools/grounded_runner.py``): its
+    ``tool_call`` flow delegates to the shared tool-call driver, which hands the
+    model a ``web_search`` function backed by the bound provider. The runner's
+    CLI ``print_tool_call`` variant is deliberately not used, so the server does
+    not print its banner/answer blocks. The results are not fetched first and
+    passed in as context ("grounded" mode is not used here). The model may run
+    up to ``get_llm_max_searches()`` searches (configured on the Settings page)
+    before it must answer.
 
     Returns ``(content, cited, searched)``; an external provider exposes the
     pages it read but no citations, so ``cited`` is always empty.
@@ -331,10 +375,10 @@ def _query_with_external_web_search(prompt):
         f"Querying {get_llm_model()} with the {provider.name} web_search tool "
         f"(approach: {provider.approach}, max searches: {max_searches})..."
     )
-    content = tool_call.answer_with_tool_call(
-        prompt, _chat_turn, provider, max_searches=max_searches
-    )
-    return content, [], list(provider.sources)
+    answer = grounded_runner.LlmSearchRunner(
+        _llm_provider(), provider
+    ).tool_call(prompt, max_searches=max_searches)
+    return answer.text, [], list(provider.sources)
 
 
 def _query_with_web_search(prompt):
