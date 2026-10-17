@@ -29,18 +29,18 @@ three ways, selected with ``--web-provider``:
   lists ``server/llm.py`` extracts.
 * ``none`` -- no search at all: a plain Chat Completions call, the ungrounded
   baseline the other two modes are measured against.
-* ``tavily`` / ``parallel`` / ``glm`` -- an external provider
+* ``tavily`` / ``parallel`` / ``glm`` -- an external web provider
   (``tools/tavily_search.py`` / ``tools/parallel_search.py`` /
   ``tools/glm_search.py``) is searched first and its results are passed to the
   Responses API as context, exactly as ``tools/deepseek.py`` and
   ``tools/glm.py`` do. This lets the same question be compared across providers
-  on identical evidence; the shared provider plumbing lives in
+  on identical evidence; the shared web provider plumbing lives in
   ``tools/web_search.py``.
 
 A further mode, ``--tool-call``, lets the model drive the search itself the way
 ``tools/deepseek.py`` does. Because the Responses API's function calling differs
 from the shared driver's shape, this mode uses the Chat Completions endpoint
-(``POST /v1/chat/completions``) with the external provider exposed as a
+(``POST /v1/chat/completions``) with the external web provider exposed as a
 ``web_search`` *function* tool: the prompt goes straight to the model, the model
 chooses the query, and -- for a fair comparison with the search-first mode --
 exactly one search runs. It needs an external ``--web-provider``; ``native``
@@ -53,7 +53,7 @@ script uses for both the native tool and the grounded answers.
 
 Two approaches are demonstrated, differing in the implementation (``requests``
 vs the official ``openai`` SDK). Each one covers every grounding mode above and,
-when an external provider is selected, that provider's own implementation:
+when an external web provider is selected, that provider's own implementation:
 
 1. ``requests-chat`` -- OpenAI Responses API via raw HTTP (native, none, or
    grounded).
@@ -80,7 +80,7 @@ Usage::
     python tools/gpt.py --tool-call --web-provider tavily
     python tools/gpt.py --tool-call --web-provider glm --approach sdk-chat
 
-    # Standalone provider results, without the OpenAI step:
+    # Standalone web provider results, without the OpenAI step:
     python tools/tavily_search.py --approach sdk
     python tools/parallel_search.py --approach sdk
     python tools/glm_search.py --approach sdk
@@ -115,7 +115,7 @@ DEFAULT_OPENAI_MODEL = "gpt-5-mini"
 
 # Grounding sources selectable through ``--web-provider``: OpenAI's own
 # Responses API ``web_search`` tool (``native``), no search at all (``none``),
-# or an external provider whose results feed the model, the way
+# or an external web provider whose results feed the model, the way
 # ``tools/deepseek.py`` and ``tools/glm.py`` do. The external-provider registry
 # and its default result caps live in ``tools/web_search.py``.
 WEB_PROVIDERS = ("native", "none") + tuple(web_search.WEB_PROVIDERS)
@@ -175,7 +175,7 @@ def openai_response_requests(
     ``prompt_or_messages`` is either a plain prompt string (the native path) or
     a list of grounded ``{"role", "content"}`` messages. The native grounding
     path passes the ``web_search`` tool plus its forcing/diagnostic parameters;
-    the grounded path sends plain messages whose context is the provider's
+    the grounded path sends plain messages whose context is the web provider's
     results. The request body is built by the shared ``tools/llm_responses.py``
     helper, which ``server/llm.py`` uses too.
     """
@@ -383,31 +383,31 @@ def approach_none_sdk(prompt: str) -> None:
 # --------------------------------------------------------------------------- #
 # External grounding: Tavily / Parallel / GLM results passed to the model
 # --------------------------------------------------------------------------- #
-def _grounded_requests(prompt: str, provider) -> None:
+def _grounded_requests(prompt: str, web_provider) -> None:
     """Search the bound provider (requests), then a grounded OpenAI answer."""
     print(f"\nAsking OpenAI ({_model()})...")
     answer = grounded_runner.LlmSearchRunner(
-        build_llm("requests"), provider
+        build_llm("requests"), web_provider
     ).search_first(prompt)
     print("\n--- OpenAI answer ---")
     print(answer.text)
 
 
-def _grounded_sdk(prompt: str, provider) -> None:
-    """Search the bound provider (SDK), then answer grounded via the OpenAI SDK."""
+def _grounded_sdk(prompt: str, web_provider) -> None:
+    """Search the bound web provider (SDK), then answer grounded via the OpenAI SDK."""
     print(f"\nAsking OpenAI ({_model()}) via SDK...")
     answer = grounded_runner.LlmSearchRunner(
-        build_llm("sdk"), provider
+        build_llm("sdk"), web_provider
     ).search_first(prompt)
     print("\n--- OpenAI answer ---")
     print(answer.text)
 
 
 # --------------------------------------------------------------------------- #
-# Model-driven search: the model calls the external provider via a tool call
+# Model-driven search: the model calls the external web provider via a tool call
 # --------------------------------------------------------------------------- #
 def _require_external_provider(web_provider: str) -> None:
-    """Reject ``--tool-call`` with a provider that cannot back the function."""
+    """Reject ``--tool-call`` with a web provider that cannot back the function."""
     tool_call.require_external_provider(
         web_provider,
         ("native", "none"),
@@ -416,16 +416,16 @@ def _require_external_provider(web_provider: str) -> None:
     )
 
 
-def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
-    """Let OpenAI drive up to ``max_searches`` provider searches itself.
+def _run_tool_call_approach(prompt: str, web_provider, max_searches: int) -> None:
+    """Let OpenAI drive up to ``max_searches`` web provider searches itself.
 
     The prompt goes straight to the model through the shared driver
-    (``tool_call.run_tool_call``), backed by the bound external provider. The
+    (``tool_call.run_tool_call``), backed by the bound external web provider. The
     ``chat`` callable is OpenAI Chat Completions (HTTP or SDK), matching the
     bound approach.
     """
     grounded_runner.LlmSearchRunner(
-        build_llm(provider.approach), provider
+        build_llm(web_provider.approach), web_provider
     ).print_tool_call(prompt, max_searches=max_searches)
 
 
@@ -434,68 +434,68 @@ def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
 # --------------------------------------------------------------------------- #
 def approach_requests_chat(
     prompt: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
+    web_provider_name: str = DEFAULT_WEB_PROVIDER,
     tool_call: bool = False,
     max_searches: int = 1,
     **search_options,
 ) -> None:
     """OpenAI via raw HTTP: native, ungrounded, grounded, or model-driven."""
-    if not tool_call and web_provider == "native":
+    if not tool_call and web_provider_name == "native":
         search_format.print_banner(
             "Approach: requests-chat (Responses API + native web_search tool)"
         )
         approach_native_requests(prompt)
         return
-    if not tool_call and web_provider == "none":
+    if not tool_call and web_provider_name == "none":
         search_format.print_banner(
             "Approach: requests-chat (plain Chat Completions, no web search)"
         )
         approach_none_requests(prompt)
         return
     if tool_call:
-        _require_external_provider(web_provider)
+        _require_external_provider(web_provider_name)
 
 
-    provider = web_search.bind_provider(
-        web_provider, approach="requests", **search_options
+    web_provider = web_search.bind_provider(
+        web_provider_name, approach="requests", **search_options
     )
     if tool_call:
-        _run_tool_call_approach(prompt, provider, max_searches)
+        _run_tool_call_approach(prompt, web_provider, max_searches)
     else:
-        _grounded_requests(prompt, provider)
+        _grounded_requests(prompt, web_provider)
 
 
 def approach_sdk_chat(
     prompt: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
+    web_provider_name: str = DEFAULT_WEB_PROVIDER,
     tool_call: bool = False,
     max_searches: int = 1,
     **search_options,
 ) -> None:
     """OpenAI via the SDK: native, ungrounded, grounded, or model-driven."""
-    if not tool_call and web_provider == "native":
+    if not tool_call and web_provider_name == "native":
         search_format.print_banner(
             "Approach: sdk-chat (OpenAI SDK responses.create + native web_search)"
         )
         approach_native_sdk(prompt)
         return
-    if not tool_call and web_provider == "none":
+    if not tool_call and web_provider_name == "none":
         search_format.print_banner(
             "Approach: sdk-chat (OpenAI SDK chat.completions, no web search)"
         )
         approach_none_sdk(prompt)
         return
     if tool_call:
-        _require_external_provider(web_provider)
+        _require_external_provider(web_provider_name)
 
 
-    provider = web_search.bind_provider(
-        web_provider, approach="sdk", **search_options
+    web_provider = web_search.bind_provider(
+        web_provider_name, approach="sdk", **search_options
     )
     if tool_call:
-        _run_tool_call_approach(prompt, provider, max_searches)
+        _run_tool_call_approach(prompt, web_provider, max_searches)
     else:
-        _grounded_sdk(prompt, provider)
+        _grounded_sdk(prompt, web_provider)
 
 # --------------------------------------------------------------------------- #
 # CLI
@@ -503,7 +503,7 @@ def approach_sdk_chat(
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Test a web-search-grounded prompt against OpenAI (GPT), "
-        "with OpenAI's own web_search tool, no search, or an external provider."
+        "with OpenAI's own web_search tool, no search, or an external web provider."
     )
     parser.add_argument(
         "--prompt",
@@ -515,7 +515,7 @@ def parse_arguments() -> argparse.Namespace:
         choices=list(WEB_PROVIDERS),
         default=DEFAULT_WEB_PROVIDER,
         help="Grounding source: OpenAI's own web_search tool (native), no "
-        "search (none), or an external provider whose results feed the model "
+        "search (none), or an external web provider whose results feed the model "
         "(default: %(default)s)",
     )
     parser.add_argument(
@@ -526,20 +526,20 @@ def parse_arguments() -> argparse.Namespace:
         ],
         default="requests-chat",
         help="Which implementation to exercise, for the OpenAI call and (with "
-        "an external provider) the provider search (default: %(default)s)",
+        "an external web provider) the web provider search (default: %(default)s)",
     )
     parser.add_argument(
         "--tool-call",
         action="store_true",
         help="Let OpenAI call the web search itself via a web_search function "
         "tool over Chat Completions, backed by the external --web-provider: the "
-        "prompt goes straight to the model (needs a non-native provider)",
+        "prompt goes straight to the model (needs a non-native web provider)",
     )
     parser.add_argument(
         "--max-searches",
         type=int,
         default=1,
-        help="With --tool-call, how many provider searches the model may run "
+        help="With --tool-call, how many web provider searches the model may run "
         "before it must answer (default: %(default)s)",
     )
     web_search.add_search_option_arguments(parser)

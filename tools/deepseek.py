@@ -15,7 +15,7 @@ supported and selected with ``--web-provider``:
 * ``glm``      -- ``tools/glm_search.py``; Z.ai's standalone Web Search API
   returns raw ``content`` but no answer, so only the raw results feed DeepSeek.
 
-Two approaches are demonstrated, differing only in how the provider is called
+Two approaches are demonstrated, differing only in how the web provider is called
 (``requests`` vs its SDK); both finish with a grounded DeepSeek answer:
 
 1. ``requests-chat`` -- provider via ``requests``, then a grounded DeepSeek answer.
@@ -25,16 +25,16 @@ Either approach can also let DeepSeek drive the search itself: with
 ``--tool-call`` the prompt goes straight to the model together with a
 ``web_search`` function declaration, and DeepSeek chooses the query. To keep the
 two modes directly comparable, exactly one search runs in either mode: the tool
-is forced once, that single call goes through the selected provider, and its
+is forced once, that single call goes through the selected web provider, and its
 results are returned to the model as a ``tool`` message before it answers. The
 provider implementation (``requests`` or the SDK) still follows ``--approach``;
-the provider itself still follows ``--web-provider``. Without ``--tool-call`` the
+the web provider itself still follows ``--web-provider``. Without ``--tool-call`` the
 provider is searched first and its results are passed to DeepSeek as context,
 exactly as before.
 
 DeepSeek chat stays on ``requests`` in every approach because DeepSeek ships no
-official Python SDK (its API is OpenAI-compatible). Raw provider results, without
-DeepSeek, are printed by the provider modules themselves, so they are not
+official Python SDK (its API is OpenAI-compatible). Raw web provider results, without
+DeepSeek, are printed by the web provider modules themselves, so they are not
 duplicated here.
 
 Environment variables (see the project ``.env``):
@@ -61,7 +61,7 @@ Usage::
     python tools/deepseek.py --web-provider parallel --news 3 --live
     python tools/deepseek.py --tool-call --web-provider tavily --max-searches 3
 
-    # Raw provider results only, without DeepSeek:
+    # Raw web provider results only, without DeepSeek:
     python tools/tavily_search.py --approach sdk
     python tools/parallel_search.py --approach sdk
     python tools/glm_search.py --approach sdk
@@ -75,7 +75,7 @@ if __package__ in (None, ""):  # Support ``python tools/deepseek.py``.
 
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# The provider registry, normalisation, console output and the shared tool-call
+# The web provider registry, normalisation, console output and the shared tool-call
 # driver live in their own modules so they can be reused -- and run on their own
 # -- without this DeepSeek wrapper, and so ``tools/glm.py``/``tools/gpt.py``
 # ground their models through the same code.
@@ -155,34 +155,34 @@ def build_llm() -> llm_providers.LlmProvider:
 # --------------------------------------------------------------------------- #
 # Approach runners (search-first vs model-driven)
 # --------------------------------------------------------------------------- #
-def _run_grounded_approach(prompt: str, provider) -> None:
-    """Search with the bound provider, then ask DeepSeek to answer.
+def _run_grounded_approach(prompt: str, web_provider) -> None:
+    """Search with the bound web provider, then ask DeepSeek to answer.
 
     The search-first mode: ``provider.run_search`` prints the banner, sources and
     usage, then the results ground the answer.
     """
-    runner = grounded_runner.LlmSearchRunner(build_llm(), provider)
+    runner = grounded_runner.LlmSearchRunner(build_llm(), web_provider)
     print(f"\nAsking DeepSeek ({_model()})...")
     answer = runner.search_first(prompt)
     print("\n--- DeepSeek answer ---")
     print(answer.text)
 
 
-def _run_tool_call_approach(prompt: str, provider, max_searches: int) -> None:
-    """Let DeepSeek drive up to ``max_searches`` provider searches itself.
+def _run_tool_call_approach(prompt: str, web_provider, max_searches: int) -> None:
+    """Let DeepSeek drive up to ``max_searches`` web provider searches itself.
 
     The prompt goes straight to the model through the shared driver
     (``tool_call.run_tool_call``), which reuses ``_post_chat`` and prints the
     per-search banner, sources and usage.
     """
-    grounded_runner.LlmSearchRunner(build_llm(), provider).print_tool_call(
+    grounded_runner.LlmSearchRunner(build_llm(), web_provider).print_tool_call(
         prompt, max_searches=max_searches
     )
 
 
 def approach_requests_chat(
     prompt: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
+    web_provider_name: str = DEFAULT_WEB_PROVIDER,
     queries=None,
     tool_call: bool = False,
     max_searches: int = 1,
@@ -191,21 +191,21 @@ def approach_requests_chat(
     """Provider via ``requests``, then a grounded DeepSeek answer.
 
     With ``tool_call`` the prompt goes straight to DeepSeek, which drives the
-    ``requests``-based provider search itself. The provider is bound here, once,
+    ``requests``-based web provider search itself. The web provider is bound here, once,
     so every level below receives a single object.
     """
-    provider = web_search.bind_provider(
-        web_provider, approach="requests", queries=queries, **search_options
+    web_provider = web_search.bind_provider(
+        web_provider_name, approach="requests", queries=queries, **search_options
     )
     if tool_call:
-        _run_tool_call_approach(prompt, provider, max_searches)
+        _run_tool_call_approach(prompt, web_provider, max_searches)
     else:
-        _run_grounded_approach(prompt, provider)
+        _run_grounded_approach(prompt, web_provider)
 
 
 def approach_sdk_chat(
     prompt: str,
-    web_provider: str = DEFAULT_WEB_PROVIDER,
+    web_provider_name: str = DEFAULT_WEB_PROVIDER,
     queries=None,
     tool_call: bool = False,
     max_searches: int = 1,
@@ -214,16 +214,16 @@ def approach_sdk_chat(
     """Provider via its SDK, then a grounded DeepSeek answer.
 
     With ``tool_call`` the prompt goes straight to DeepSeek, which drives the
-    SDK-based provider search itself. The provider is bound here, once, so every
+    SDK-based web provider search itself. The web provider is bound here, once, so every
     level below receives a single object.
     """
-    provider = web_search.bind_provider(
-        web_provider, approach="sdk", queries=queries, **search_options
+    web_provider = web_search.bind_provider(
+        web_provider_name, approach="sdk", queries=queries, **search_options
     )
     if tool_call:
-        _run_tool_call_approach(prompt, provider, max_searches)
+        _run_tool_call_approach(prompt, web_provider, max_searches)
     else:
-        _run_grounded_approach(prompt, provider)
+        _run_grounded_approach(prompt, web_provider)
 
 
 # --------------------------------------------------------------------------- #
@@ -257,7 +257,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--queries",
         default=None,
-        help="Comma-separated keyword queries, used by the parallel provider "
+        help="Comma-separated keyword queries, used by the parallel web provider "
         "only (default: the prompt itself)",
     )
     parser.add_argument(
@@ -271,7 +271,7 @@ def parse_arguments() -> argparse.Namespace:
         "--max-searches",
         type=int,
         default=1,
-        help="With --tool-call, how many provider searches the model may run "
+        help="With --tool-call, how many web provider searches the model may run "
         "before it must answer (default: %(default)s)",
     )
     web_search.add_search_option_arguments(parser)
