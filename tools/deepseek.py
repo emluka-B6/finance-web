@@ -79,7 +79,7 @@ if __package__ in (None, ""):  # Support ``python tools/deepseek.py``.
 # driver live in their own modules so they can be reused -- and run on their own
 # -- without this DeepSeek wrapper, and so ``tools/glm.py``/``tools/gpt.py``
 # ground their models through the same code.
-from tools import common, llm_cli, llm_providers, web_search
+from tools import common, llm_chat, llm_cli, llm_providers, web_search
 
 DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro"

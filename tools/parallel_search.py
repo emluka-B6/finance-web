@@ -47,6 +47,7 @@ if __package__ in (None, ""):  # Support ``python tools/parallel_search.py``.
 # Shared result formatting, so this tool prints sources the same way as
 # ``tools/tavily_search.py`` and ``tools/deepseek.py``.
 from tools import common, providers, search_format
+from tools.models import SearchOptions
 
 PARALLEL_SEARCH_URL = "https://api.parallel.ai/v1/search"
 
@@ -351,9 +352,10 @@ class ParallelProvider(providers.WebSearchProvider):
         prompt: str,
         *,
         approach: str = "requests",
-        options=None,
+        options: SearchOptions | None = None,
     ) -> dict:
         """Search Parallel; ``time_range`` becomes an ``after_date`` lower bound."""
+        options = options or SearchOptions()
         return search(
             prompt,
             search_queries=normalise_queries(options.queries) or [prompt],
@@ -377,7 +379,8 @@ class ParallelProvider(providers.WebSearchProvider):
     def usage(self, payload: dict) -> None:
         print_usage(payload)
 
-    def describe(self, *, options=None) -> str:
+    def describe(self, *, options: SearchOptions | None = None) -> str:
+        options = options or SearchOptions()
         effective_after_date = options.after_date or time_range_after_date(
             options.time_range
         )

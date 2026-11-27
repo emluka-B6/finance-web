@@ -34,6 +34,8 @@ Usage::
 
 import argparse
 
+from tools.models import SearchOptions
+
 if __package__ in (None, ""):  # Support ``python tools/glm_search.py``.
     import sys
     from pathlib import Path
@@ -268,9 +270,10 @@ class GlmProvider(providers.WebSearchProvider):
         prompt: str,
         *,
         approach: str = "requests",
-        options=None,
+        options: SearchOptions | None = None,
     ) -> dict:
         """Search Z.ai's standalone API; only the query and cap apply."""
+        options = options or dict()
         return search(
             prompt,
             approach=approach,
