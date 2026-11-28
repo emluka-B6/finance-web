@@ -1,5 +1,32 @@
 from unittest.mock import patch
 
+import pytest
+
+
+@pytest.mark.parametrize("provider", ["lightweight", "chartjs"])
+@pytest.mark.parametrize("change, expected", [(1.25, b"+1.25%"), (-1.25, b"-1.25%"), (0, b"0.00%")])
+def test_chart_header_shows_favorites_quote(client, provider, change, expected):
+    with patch("server.chart.get_stock_ohlc_data", return_value=([], None)), \
+         patch("server.chart.get_company_name", return_value="Budimex"), \
+         patch("server.chart.get_snapshot", return_value=[{"price": 625.5, "change": change}]) as snapshot:
+        response = client.get(f"/{provider}/bdx.wa")
+
+    assert response.status_code == 200
+    snapshot.assert_called_once_with([{"symbol": "BDX.WA"}])
+    assert b"625.50" in response.data
+    assert expected in response.data
+    assert b'class="app-chart-title">Budimex' in response.data
+
+
+def test_chart_renders_when_quote_fetch_fails(client):
+    with patch("server.chart.get_stock_ohlc_data", return_value=([], None)), \
+         patch("server.chart.get_company_name", return_value="Budimex"), \
+         patch("server.chart.get_snapshot", side_effect=RuntimeError):
+        response = client.get("/lightweight/BDX.WA")
+
+    assert response.status_code == 200
+    assert b"Latest price:" not in response.data
+
 
 def test_selected_chart_uses_chartjs_by_default(client):
     response = client.get("/chart/AAPL")

@@ -95,7 +95,12 @@ def get_ticker_fast_snapshot(name, ticker):
     price = fast.get("last_price", 0) or 0
 
     if price != 0:
-        change = fast.get("regular_market_change_percent", 0) or 0
+        change = fast.get("regular_market_change_percent")
+        if change is None:
+            previous_close = fast.get("regular_market_previous_close")
+            if not previous_close:
+                return name, 0, 0, 0  # Try the next source for a complete quote.
+            change = (price - previous_close) / previous_close * 100
         last_ts = fast.get("last_market_time", None)
         return name, price, change, last_ts
 

@@ -2,7 +2,7 @@ from flask import request, jsonify, redirect, url_for
 from flask import Blueprint
 from flask import render_template
 from flask_login import current_user
-from .favs import get_favorites
+from .favs import get_favorites, get_snapshot
 
 from .yfinance_imp import get_stock_ohlc_data, get_stock_ohlc_data_api, fetch_ohlc_data
 from .table import get_company_name
@@ -16,6 +16,15 @@ CHART_PROVIDERS = {
     "lightweight": "lightweight_chart",
 }
 DEFAULT_CHART_PROVIDER = "chartjs"
+
+
+def get_chart_quote(symbol):
+    try:
+        return next((quote for quote in get_snapshot([{"symbol": symbol}])
+                     if quote["price"] > 0), None)
+    except Exception:
+        # A quote provider failure should not prevent the chart from rendering.
+        return None
 
 @chart_bp.app_context_processor
 def inject_helpers():
@@ -49,6 +58,7 @@ def chart(symbol):
         ohlc_data=ohlc,
         symbol=symbol.upper(),
         name=name,
+        quote=get_chart_quote(symbol.upper()),
     )
 
 
@@ -65,6 +75,7 @@ def lightweight_chart(symbol):
         ohlc_data=ohlc,
         symbol=symbol.upper(),
         name=name,
+        quote=get_chart_quote(symbol.upper()),
     )
 
 

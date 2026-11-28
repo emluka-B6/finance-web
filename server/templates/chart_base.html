@@ -8,6 +8,12 @@
 
 <div class="chart-view">
   <div class="chart-header">
+    <div class="chart-quote">
+      {% if quote %}
+        <span><span class="visually-hidden">Latest price: </span>{{ '%.2f' | format(quote.price) }}</span>
+        <span class="{{ 'text-success' if quote.change > 0 else 'text-danger' if quote.change < 0 else '' }}"><span class="visually-hidden">Day change: </span>{{ '%+.2f' | format(quote.change) if quote.change else '0.00' }}%</span>
+      {% endif %}
+    </div>
     <h1 class="app-chart-title">{{ name }}</h1>
     <button id="fav-btn" type="button" class="btn btn-link app-fav-btn"
             title="{{ 'Remove from favorites' if is_favorite(symbol) else 'Add to favorites' }}"

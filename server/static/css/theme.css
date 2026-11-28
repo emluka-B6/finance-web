@@ -1203,17 +1203,28 @@ legend {
    ========================================================================== */
 
 .chart-view {
+  --chart-toolbar-width: 34px;
+  --chart-layout-gap: 1rem;
   text-align: center;
 }
 
 .chart-header {
   align-items: center;
-  display: flex;
-  gap: 1rem;
-  justify-content: center;
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(1.75rem, 1fr);
   margin-bottom: 1.25rem;
-  padding-inline: 2.5rem;
-  position: relative;
+  margin-left: calc(var(--chart-toolbar-width) + var(--chart-layout-gap));
+}
+
+.chart-quote {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: left;
 }
 
 .app-chart-title {
@@ -1239,11 +1250,8 @@ legend {
   color: var(--app-accent);
   line-height: 1;
   padding: 0.25rem;
-  position: absolute;
-  right: 0;
+  justify-self: end;
   text-decoration: none;
-  top: 50%;
-  transform: translateY(-50%);
 }
 
 .app-fav-btn:hover,
@@ -1267,7 +1275,7 @@ legend {
 .chart-layout {
   align-items: flex-start;
   display: flex;
-  gap: 1rem;
+  gap: var(--chart-layout-gap);
 }
 
 .chart-toolbar {
@@ -1289,7 +1297,7 @@ legend {
   padding: 0;
   transition: background-color var(--app-transition), border-color var(--app-transition),
     color var(--app-transition);
-  width: 34px;
+  width: var(--chart-toolbar-width);
 }
 
 .chart-tool-btn:hover {
@@ -1407,6 +1415,15 @@ legend {
 @media (max-width: 767.98px) {
   .sticky-wrapper {
     position: static;
+  }
+
+  .chart-header {
+    grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(1.75rem, 1fr);
+    margin-left: 0;
+  }
+
+  .app-chart-title {
+    overflow-wrap: anywhere;
   }
 
   .chart-layout {
