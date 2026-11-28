@@ -4,7 +4,7 @@ from flask import render_template
 from flask_login import current_user
 from .favs import get_favorites, get_snapshot
 
-from .yfinance_imp import get_stock_ohlc_data, get_stock_ohlc_data_api, fetch_ohlc_data
+from .yfinance_imp import get_stock_ohlc_data, get_stock_ohlc_data_api, fetch_chart_ohlc_data
 from .table import get_company_name
 
 
@@ -110,7 +110,7 @@ def get_data_range():
     start_dt = datetime.fromisoformat(start_date.replace('Z', '+00:00')) if 'T' in start_date else datetime.fromisoformat(start_date)
     end_dt = datetime.fromisoformat(end_date.replace('Z', '+00:00')) if 'T' in end_date else datetime.fromisoformat(end_date)
     
-    ohlc, _ = fetch_ohlc_data(symbol, interval, start_dt, end_dt)
+    ohlc, _ = fetch_chart_ohlc_data(symbol, interval, start_dt, end_dt)
     
     print(f'OHLC range data count: {len(ohlc)}');
     return jsonify({'ohlc': ohlc})

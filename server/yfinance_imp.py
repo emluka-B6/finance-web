@@ -1,8 +1,12 @@
 from datetime import datetime, timedelta, time
+import logging
+from math import isfinite
 import yfinance as yf
 from .cache import load_cache, save_cache
 
 MAX_BARS = 50
+OHLC_FIELDS = ("o", "h", "l", "c")
+logger = logging.getLogger(__name__)
 
 def fetch_with_backoff(symbol, interval, retries=5):
     for i in range(retries):
@@ -41,6 +45,106 @@ def merge_ohlc_data(existing_data, new_data, max_bars=MAX_BARS):
         merged[point["x"]] = point
     merged_sorted = sorted(merged.values(), key=lambda x: x["x"])
     return merged_sorted[-max_bars:]
+
+
+def valid_ohlc(points):
+    return [point for point in points if all(
+        isinstance(point.get(key), (int, float)) and isfinite(point[key])
+        for key in OHLC_FIELDS
+    )]
+
+
+def _candle_day(point):
+    return datetime.fromisoformat(point["x"]).date()
+
+
+def _is_flat_candle(point):
+    return point["o"] == point["h"] == point["l"] == point["c"]
+
+
+def _load_lower_interval_data(symbol, interval, start, end):
+    lower = []
+    try:
+        if interval == "1wk":
+            daily, _ = fetch_chart_ohlc_data(symbol, "1d", start, end)
+            return daily
+
+        lower = valid_ohlc(load_cache(symbol, "4h").get("data", []))
+        # Bound the intraday fallback; older gaps can still use cached bars.
+        recent_start = max(start, datetime.combine(
+            datetime.now().date() - timedelta(days=59), time.min))
+        if recent_start < end:
+            hourly, _ = fetch_ohlc_data(symbol, "1h", recent_start, end)
+            hourly = valid_ohlc(hourly)
+            hourly_days = {_candle_day(point) for point in hourly}
+            lower = [point for point in lower if _candle_day(point) not in hourly_days] + hourly
+    except Exception:
+        logger.warning("Could not fill %s %s chart gaps", symbol, interval, exc_info=True)
+    return lower
+
+
+def _aggregate_missing_candles(points, missing, bucket, first, stop):
+    candles = {}
+    for point in sorted(points, key=lambda point: point["x"]):
+        day = _candle_day(point)
+        key = bucket(day)
+        if day.weekday() >= 5 or not first <= day < stop or key not in missing:
+            continue
+        if key not in candles:
+            candles[key] = {**point, "x": datetime.combine(key, time.min).isoformat()}
+        else:
+            candle = candles[key]
+            candle["h"] = max(candle["h"], point["h"])
+            candle["l"] = min(candle["l"], point["l"])
+            candle["c"] = point["c"]
+    return candles
+
+
+def fetch_chart_ohlc_data(symbol, interval, start, end):
+    """Keep native candles and fill empty chart buckets from observed trades."""
+    if interval in ("1d", "1wk"):
+        start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+        if interval == "1wk":
+            start -= timedelta(days=start.weekday())
+    fetched, name = fetch_ohlc_data(symbol, interval, start, end)
+    native = valid_ohlc(fetched)
+    if interval not in ("1d", "1wk"):
+        return native, name
+
+    def bucket(day):
+        return day - timedelta(days=day.weekday()) if interval == "1wk" else day
+
+    first, stop = start.date(), end.date()
+    if end.time() != time.min:
+        stop += timedelta(days=1)
+    cached = valid_ohlc(load_cache(symbol, interval).get("data", []))
+    candles = {}
+    for point in cached + native:
+        day = _candle_day(point)
+        if day.weekday() < 5 and first <= day < stop:
+            key = bucket(day)
+            if key not in candles or _is_flat_candle(candles[key]) or not _is_flat_candle(point):
+                candles[key] = point
+
+    missing = set()
+    day = bucket(first)
+    while day < stop:
+        key = bucket(day)
+        if day.weekday() < 5 and (key not in candles or _is_flat_candle(candles[key])):
+            missing.add(key)
+        day += timedelta(days=1)
+    if not missing:
+        return sorted(candles.values(), key=lambda point: point["x"]), name
+
+    lower_start = datetime.combine(min(missing), time.min)
+    lower_end = min(end.replace(tzinfo=None), datetime.combine(
+        max(missing) + timedelta(days=7 if interval == "1wk" else 1), time.min))
+    lower = _load_lower_interval_data(symbol, interval, lower_start, lower_end)
+    reconstructed = _aggregate_missing_candles(lower, missing, bucket, lower_start.date(), stop)
+    candles.update({key: point for key, point in reconstructed.items()
+                    if key not in candles or not _is_flat_candle(point)})
+
+    return sorted(candles.values(), key=lambda point: point["x"]), name
 
 
 HOURS_MAP = {
@@ -113,16 +217,18 @@ def get_trading_hours_date_range(interval: str, end_date):
 
 
 def get_stock_ohlc_data(symbol, interval):
+    symbol = symbol.upper()
     start_date, end_date = get_trading_hours_date_range(interval, datetime.now(MARKET_TZ))
     # Extend end date for daily/weekly
     if interval in ["1d", "1wk"]:
         end_date = (end_date + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     
     cache = load_cache(symbol, interval)
-    new_data, name = fetch_ohlc_data(symbol, interval, start_date, end_date)
+    new_data, name = fetch_chart_ohlc_data(
+        symbol, interval, start_date.replace(tzinfo=None), end_date.replace(tzinfo=None))
 
     # print("new_data[-1].x " + str(new_data[-1]))
-    combined = merge_ohlc_data(cache["data"], new_data)
+    combined = merge_ohlc_data(valid_ohlc(cache["data"]), new_data)
     
     save_cache(symbol, name, interval, {
         "last_updated": end_date.isoformat(),
@@ -132,22 +238,8 @@ def get_stock_ohlc_data(symbol, interval):
 
 
 def get_stock_ohlc_data_api(symbol, interval):
-    start_dt, end_dt = get_trading_hours_date_range(interval, datetime.now(MARKET_TZ))
-    
-    # Extend end date for daily/weekly
-    if interval in ["1d", "1wk"]:
-        end_dt = (end_dt + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-
-    # Use naive datetimes for yfinance
-    start_str = start_dt.replace(tzinfo=None)
-    end_str = end_dt.replace(tzinfo=None)
-
-    print(f"start date {start_str}")
-    print(f"end date {end_str}")
-    new_data, name = fetch_ohlc_data(symbol, interval, start_str, end_str)
-
-    print("new_data[-1].x " + str(new_data[-1]))
-    return new_data
+    data, _ = get_stock_ohlc_data(symbol, interval)
+    return data
 
 def update_ohlc_cache(symbol, interval, start_date, end_date):
     cache = load_cache(symbol, interval)

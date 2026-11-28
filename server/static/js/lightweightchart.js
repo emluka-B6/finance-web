@@ -48,7 +48,12 @@ function initLightweightChart() {
     initialOhlc: config.ohlcData,
     onDataChange: (rawOhlc, metadata) => {
       chartInterval = metadata.interval;
+      // Prepending history changes logical bar indices. Keep the dates the
+      // user is actually viewing, not the viewport that started the fetch.
+      const timeScale = chart.timeScale();
+      const visibleRange = metadata.reason === "historical" ? timeScale.getVisibleRange() : null;
       setSeriesData(rawOhlc);
+      if (visibleRange) timeScale.setVisibleRange(visibleRange);
       requestAnimationFrame(autoFitPriceScale);
     },
     onLoadingChange: (loading) => { isLoading = loading; },
