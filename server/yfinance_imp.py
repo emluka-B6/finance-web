@@ -223,18 +223,28 @@ def get_stock_ohlc_data(symbol, interval):
     if interval in ["1d", "1wk"]:
         end_date = (end_date + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     
-    cache = load_cache(symbol, interval)
     new_data, name = fetch_chart_ohlc_data(
         symbol, interval, start_date.replace(tzinfo=None), end_date.replace(tzinfo=None))
+    return _persist_chart_ohlc(symbol, interval, end_date, new_data, name), name
 
-    # print("new_data[-1].x " + str(new_data[-1]))
+
+def _persist_chart_ohlc(symbol, interval, end_date, new_data, name):
+    cache = load_cache(symbol, interval)
     combined = merge_ohlc_data(valid_ohlc(cache["data"]), new_data)
     
     save_cache(symbol, name, interval, {
         "last_updated": end_date.isoformat(),
         "data": combined
     })
-    return combined, name
+    return combined
+
+
+def get_stock_ohlc_range(symbol, interval, start_date, end_date):
+    symbol = symbol.upper()
+    data, name = fetch_chart_ohlc_data(symbol, interval, start_date, end_date)
+    if data:
+        _persist_chart_ohlc(symbol, interval, end_date, data, name)
+    return data
 
 
 def get_stock_ohlc_data_api(symbol, interval):

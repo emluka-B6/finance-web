@@ -28,6 +28,28 @@ def test_interval_api_persists_cache(interval, tmp_path, monkeypatch):
     assert provider.get_stock_ohlc_data_api('PZU.WA', interval) == [point]
 
 
+def test_panning_persists_older_candles_without_returning_newer_cache(tmp_path, monkeypatch):
+    from flask import Flask
+    from server.chart import chart_bp
+
+    older = bar(datetime(2026, 1, 23).date(), 0, 10, 12, 9, 11)
+    newer = bar(datetime(2026, 5, 5).date(), 0, 11, 13, 10, 12)
+    monkeypatch.setattr(cache, 'CACHE_DIR', str(tmp_path))
+    cache.save_cache('PZU.WA', 'PZU', '1d', {'last_updated': None, 'data': [newer]})
+    monkeypatch.setattr(provider, 'fetch_chart_ohlc_data', lambda *_: ([older], 'PZU'))
+    app = Flask(__name__)
+    app.register_blueprint(chart_bp)
+
+    for _ in range(2):
+        response = app.test_client().get('/get_ohlc_range', query_string={
+            'symbol': 'pzu.wa', 'interval': '1d',
+            'start': '2026-01-22T22:00:00.000Z', 'end': '2026-05-04T22:00:00.000Z',
+        })
+        assert response.status_code == 200
+        assert response.get_json() == {'ohlc': [older]}
+        assert cache.load_cache('PZU.WA', '1d')['data'] == [older, newer]
+
+
 def test_chart_fills_daily_and_weekly_gaps(monkeypatch):
     today = datetime.now().date()
     monday = today - timedelta(days=today.weekday() + 14)
