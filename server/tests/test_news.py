@@ -1,5 +1,30 @@
 from unittest.mock import patch, MagicMock
+import pytest
 from server.news import parse_feed
+
+
+@pytest.mark.parametrize("route", ["/news", "/news2"])
+@patch("server.news.get_company_name", return_value="Company")
+@patch("server.news.parse_company_feed", return_value=[])
+@patch("feedparser.parse")
+def test_market_news_falls_back_when_yahoo_is_rate_limited(
+    mock_parse, mock_company_feed, mock_get_company_name, route, client
+):
+    mock_parse.side_effect = [
+        MagicMock(status=429, entries=[]),
+        MagicMock(entries=[{
+            "title": "Market fallback headline",
+            "link": "https://example.com/news",
+            "published": "Sat, 28 Nov 2026 02:00:00 GMT",
+        }]),
+    ]
+
+    response = client.get(route)
+
+    assert response.status_code == 200
+    assert b"Market fallback headline" in response.data
+    assert b"28/11/2026 03:00" in response.data
+    assert b"No general market news is available right now." not in response.data
 
 
 @patch("server.news.get_company_name", return_value="NVIDIA Corporation")

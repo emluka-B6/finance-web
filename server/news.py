@@ -20,7 +20,7 @@ def parse_feed(url, limit=5):
             # Try multiple formats (RSS can vary)
             for fmt in ("%a, %d %b %Y %H:%M:%S", "%Y-%m-%dT%H:%M:%SZ"):
                 try:
-                    return datetime.strptime(published.replace(" +0000", ""), fmt)
+                    return datetime.strptime(published.removesuffix(" +0000").removesuffix(" GMT"), fmt)
                 except ValueError:
                     continue
         except Exception:
@@ -34,6 +34,8 @@ def parse_feed(url, limit=5):
         published = entry.get("published", "")
         # Remove +0000 or similar timezone suffix
         published = published.replace(" +0000", "")
+        if published.endswith(" GMT"):
+            published = published[:-4] + " +0000"
         items.append({
             "title": entry.get("title", "No title"),
             "link": entry.get("link", "#"),
@@ -43,7 +45,10 @@ def parse_feed(url, limit=5):
 
 
 def parse_general_feed(limit=5):
-    return parse_feed("https://finance.yahoo.com/news/rssindex", limit)
+    items = parse_feed("https://finance.yahoo.com/news/rssindex", limit)
+    if items:
+        return items
+    return parse_feed("https://feeds.content.dowjones.io/public/rss/RSSMarketsMain", limit)
 
 def parse_company_feed(ticker, limit=5):
     #depricated
