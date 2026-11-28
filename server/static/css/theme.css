@@ -512,10 +512,42 @@ code {
 }
 
 /* Desktop discovery aid: hovering the parent opens the menu. Click/keyboard
-   support comes from Bootstrap's dropdown JavaScript (data-bs-toggle). */
+   support comes from Bootstrap's dropdown JavaScript (data-bs-toggle).
+
+   The menu floats a few pixels below its trigger (the `margin-top` set on
+   .app-navbar .dropdown-menu), which used to be a dead zone: the pointer left
+   the .nav-item while crossing the gap, the :hover chain broke and the menu
+   closed before the pointer reached it. Slow movements failed; only quick
+   flicks made it. Two measures keep the menu reachable:
+     1. A transparent ::before bridge spans the gap, so the pointer stays
+        inside the hovered .nav-item for the whole way down to the menu.
+     2. The menu is hidden with `visibility` (after a short delay) instead of
+        `display`, so a pointer that drifts beside the menu for a moment
+        still has time to enter it.
+   Opening by mouse click or keyboard keeps using Bootstrap's `.show` class,
+   which is deliberately left untouched here. */
 @media (min-width: 1200px) {
-  .app-navbar .nav-item.dropdown:hover > .dropdown-menu {
+  .app-navbar .nav-item.dropdown > .dropdown-menu:not(.show) {
     display: block;
+    opacity: 0;
+    transition: opacity var(--app-transition), visibility 0s linear 200ms;
+    visibility: hidden;
+  }
+
+  .app-navbar .nav-item.dropdown:hover > .dropdown-menu:not(.show) {
+    opacity: 1;
+    transition-delay: 0s;
+    visibility: visible;
+  }
+
+  /* Transparent hit area bridging the trigger-to-menu gap above the menu. */
+  .app-navbar .nav-item.dropdown > .dropdown-menu::before {
+    content: "";
+    height: 0.4rem;
+    left: -0.25rem;
+    position: absolute;
+    right: -0.25rem;
+    top: -0.4rem;
   }
 }
 

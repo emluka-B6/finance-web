@@ -161,6 +161,8 @@ pytest
 
 Tests are located in `server/tests` (the Flask application) and `tools/tests` (the standalone `tools/` scripts and their shared modules). They use pytest fixtures and mocks to avoid relying on live external services where applicable.
 
+`server/tests/test_navbar_hover_css.py` does not need a browser: it checks the CSS invariants that keep the hover-opened navbar dropdowns usable (the transparent bridge over the gap between a nav link and its menu, and the `:not(.show)` scope that leaves click/keyboard menus to Bootstrap). Update or extend it whenever the desktop dropdown CSS changes.
+
 ## Project layout
 
 ```text

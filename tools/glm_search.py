@@ -34,8 +34,6 @@ Usage::
 
 import argparse
 
-from tools.models import SearchOptions
-
 if __package__ in (None, ""):  # Support ``python tools/glm_search.py``.
     import sys
     from pathlib import Path
@@ -44,8 +42,11 @@ if __package__ in (None, ""):  # Support ``python tools/glm_search.py``.
 
 # Shared result formatting, so this tool prints sources the same way as
 # ``tools/tavily_search.py``, ``tools/parallel_search.py`` and
-# ``tools/deepseek.py``.
+# ``tools/deepseek.py``. Imports from the ``tools`` package must come after the
+# sys.path bootstrap above, otherwise ``python tools/glm_search.py`` fails with
+# ``ModuleNotFoundError: No module named 'tools'``.
 from tools import common, llm_chat, providers, search_format
+from tools.models import SearchOptions
 
 ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
 ZAI_WEB_SEARCH_URL = f"{ZAI_BASE_URL}/web_search"
