@@ -39,6 +39,8 @@
   --app-navbar-text: rgba(255, 255, 255, 0.76);
   --app-navbar-text-strong: #ffffff;
   --app-navbar-border: rgba(255, 255, 255, 0.12);
+  --app-navbar-divider: rgba(255, 255, 255, 0.36);
+  --app-navbar-item-hover: rgba(255, 255, 255, 0.14);
   --app-navbar-height: 4rem;
 
   /* ---- Surfaces and text ------------------------------------------------ */
@@ -444,8 +446,8 @@ code {
   --bs-dropdown-border-radius: var(--app-radius-md);
   --bs-dropdown-padding-y: 0.4rem;
   --bs-dropdown-link-color: var(--app-navbar-text);
-  --bs-dropdown-link-hover-bg: var(--app-primary);
-  --bs-dropdown-link-hover-color: #ffffff;
+  --bs-dropdown-link-hover-bg: var(--app-navbar-item-hover);
+  --bs-dropdown-link-hover-color: var(--app-navbar-text-strong);
   --bs-dropdown-link-active-bg: var(--app-primary);
   --bs-dropdown-link-active-color: #ffffff;
   background-color: var(--app-navbar-bg-soft);
@@ -467,17 +469,17 @@ code {
 }
 
 .app-navbar .dropdown-item:hover,
-.app-navbar .dropdown-item:focus {
-  background-color: var(--app-primary);
-  color: #ffffff;
+.app-navbar .dropdown-item:focus,
+.app-navbar .dropdown-item:active {
+  background-color: var(--bs-dropdown-link-hover-bg);
+  color: var(--bs-dropdown-link-hover-color);
 }
 
 /* Selected menu entry: primary blue plus a slim secondary accent bar. */
-.app-navbar .dropdown-item.active,
-.app-navbar .dropdown-item:active {
-  background-color: var(--app-primary);
+.app-navbar .dropdown-item.active {
+  background-color: var(--bs-dropdown-link-active-bg);
   box-shadow: inset 3px 0 0 var(--app-accent);
-  color: #ffffff;
+  color: var(--bs-dropdown-link-active-color);
 }
 
 .app-navbar .dropdown-item-text,
@@ -489,7 +491,7 @@ code {
 }
 
 .app-navbar .dropdown-divider {
-  border-color: var(--app-navbar-border);
+  border-color: var(--app-navbar-divider);
   margin: 0.35rem 0.25rem;
   opacity: 1;
 }
