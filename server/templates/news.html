@@ -1,71 +1,67 @@
 {% extends "base.html" %}
 {% block title %}News{% endblock %}
-{% block content %}
-<div class="container mt-4">
 
-    <!-- General Market News -->
-    <div class="card mb-4 col-md-8 mx-auto">
-        <div class="card-header mx-3 mt-3 section-title">
-            <h4>General Market News</h4>
-        </div>
-        <div class="card-body">
-            <ul class="list-group list-group-flush">
-            {% for item in general_news %}
-                <li class="list-group-item">
-                    <a href="#" class="news-link fw-bold d-block">{{item.title}}</a>
-                    <small class="text-muted">
-                        {{ item.published | format_datetime }}
-                    </small>
-                </li>
-            {% endfor %}
-            </ul>
-        </div>
+{% block content %}
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">News</h1>
+        <p class="app-page-subtitle">Market headlines and company updates, refreshed from Yahoo Finance.</p>
     </div>
- 
-    <!-- Company News -->
-    {% for ticker, news_list in company_news.items() %}
-      <div class="card mb-4 col-md-8 mx-auto">
-        <div class="card-header mx-3 mt-3 section-title">
-            <h5>{{ ticker }} News</h5>
+    <div class="app-page-actions">
+        <a class="btn btn-outline-secondary" href="{{ url_for('news.news2') }}">Company dashboard</a>
+    </div>
+</div>
+
+{% include "_flash.html" %}
+
+<div class="row">
+    <div class="col-lg-9 col-xl-8 mx-auto">
+
+        <!-- General Market News -->
+        <section class="card app-panel mb-4" aria-labelledby="general-news-heading">
+            <div class="news-panel-header">
+                <h2 class="section-title" id="general-news-heading">General Market News</h2>
+                <span class="app-pill app-pill-secondary">Market</span>
+            </div>
+            <div class="card-body p-0">
+                <ul class="news-list">
+                    {% for item in general_news %}
+                    <li class="news-item">
+                        <a href="{{ item.link }}" target="_blank" rel="noopener" class="news-link">{{ item.title }}</a>
+                        <small class="news-meta">{{ item.published | format_datetime }}</small>
+                    </li>
+                    {% else %}
+                    <li class="news-item app-empty-state">No general market news is available right now.</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </section>
+
+        <!-- Company News -->
+        {% for ticker, news_list in company_news.items() %}
+        <section class="card app-panel mb-4" aria-labelledby="news-{{ ticker }}">
+            <div class="news-panel-header">
+                <h2 class="section-title" id="news-{{ ticker }}">{{ ticker }} News</h2>
+                <span class="app-pill app-pill-primary">{{ ticker }}</span>
+            </div>
+            <div class="card-body p-0">
+                <ul class="news-list">
+                    {% for item in news_list %}
+                    <li class="news-item">
+                        <a href="{{ item.link }}" target="_blank" rel="noopener" class="news-link">{{ item.title }}</a>
+                        <small class="news-meta">{{ item.published | format_datetime }}</small>
+                    </li>
+                    {% else %}
+                    <li class="news-item app-empty-state">No headlines for {{ ticker }} right now.</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </section>
+        {% else %}
+        <div class="card app-panel">
+            <div class="card-body app-empty-state">No company news is available right now.</div>
         </div>
-        <div class="card-body">
-          <ul class="list-group list-group-flush">
-            {% for item in news_list %}
-              <li class="list-group-item">
-                <a href="{{ item.link }}" target="_blank" class="news-link fw-bold d-block">
-                    {{ item.title }}
-                </a>
-                <small class="text-muted">
-                    {{ item.published | format_datetime }}
-                </small>
-              </li>
-            {% endfor %}
-          </ul>
-        </div>
-      </div>
-    {% endfor %}
-  </div>
-  
-  <style>
-    .section-title {
-        color: #212529;
-        font-weight: bold;
-        /*padding: 0.5rem 1rem;*/
-        border-radius: 8px;
-    }
-    a.news-link {
-        text-decoration: none;
-        color: #007bff;
-        transition: color 0.2s;
-      }
-    a.news-link:hover {
-        color: #0056b3;
-    }
-    .card {
-        border-width: 2px;
-        border-radius: 20px;
-        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
-    }
-  </style>
-      
+        {% endfor %}
+    </div>
+</div>
 {% endblock %}

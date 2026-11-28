@@ -56,13 +56,15 @@
 
     showLoading() {
       this.loadingRequestCount += 1;
-      const container = document.querySelector('.chart-container');
+      const container = document.querySelector('.chart-panel');
       if (container) {
         let overlay = container.querySelector('.chart-loading-overlay');
         if (!overlay) {
           overlay = document.createElement('div');
           overlay.className = 'chart-loading-overlay';
-          overlay.innerHTML = '<div class="chart-loading-spinner"></div>';
+          overlay.setAttribute('role', 'status');
+          overlay.setAttribute('aria-label', 'Loading chart data');
+          overlay.innerHTML = '<div class="chart-loading-spinner" aria-hidden="true"></div>';
           container.appendChild(overlay);
         }
         overlay.style.display = 'flex';

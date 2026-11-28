@@ -1,76 +1,102 @@
 {% extends "base.html" %}
 {% block title %}News2{% endblock %}
+
 {% block content %}
-
-<div class="container mt-4">
-    <div class="row">
-      <!-- LEFT COLUMN: News -->
-      <div class="col-md-8">
-        <div class="news-section card mb-4">
-          <h4 class="mx-3 mt-3">General Market News</h4>
-          <ul class="card-body list-unstyled">
-            {% for item in general_news %}
-              <li class="news-item mb-2">
-                <a href="{{ item.link }}" target="_blank" class="news-link">
-                  {{ item.title }}
-                </a><br>
-                <small class="news-date">{{ item.published | format_datetime }}</small>
-              </li>
-            {% endfor %}
-          </ul>
-        </div>
-  
-        {% for ticker, news_list in company_news.items() %}
-          <div class="news-section card mb-4">
-            <h4 class="mx-3 mt-3">{{ company_names.get(ticker, ticker) }}</h4>
-            <ul class="card-body list-unstyled">
-              {% for item in news_list %}
-                <li class="news-item mb-2">
-                  <a href="{{ item.link }}" target="_blank" class="news-link">
-                    {{ item.title }}
-                  </a><br>
-                  <small class="news-date">{{ item.published | format_datetime }}</small>
-                </li>
-              {% endfor %}
-            </ul>
-          </div>
-        {% endfor %}
-      </div>
-  
-      <!-- RIGHT COLUMN: Favorites Table -->
-      <div class="col-md-4">
-        <div class="sticky-wrapper">
-          <div class="card mb-4">
-            <h4 class="mx-3 mt-3">Favorites</h4>
-            <div class="card-body p-0">
-              <table class="table table-striped mb-0 text-center align-middle" id="favorites-table">
-                <thead class="table-light">
-                  <tr>
-                    <th>Name</th>
-                    <th>Price</th>
-                    <th>Change</th>
-                    <th>Time</th>
-                  </tr>
-                </thead>
-                <tbody id="favorites-body">
-                  {% for favorite in favorites %}
-                    <tr data-symbol="{{ favorite.symbol }}">
-                      <td><a class="news-link" href="{{ url_for('chart.selected_chart', symbol=favorite.symbol) }}">{{ favorite.name }}</a></td>
-                      <td class="favorite-price" aria-label="Loading price">—</td>
-                      <td class="favorite-change" aria-label="Loading change">—</td>
-                      <td class="favorite-time" aria-label="Loading time">—</td>
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">Company dashboard</h1>
+        <p class="app-page-subtitle">Headlines for your favourites alongside their latest quotes.</p>
     </div>
-  </div>
+    <div class="app-page-actions">
+        <a class="btn btn-outline-secondary" href="{{ url_for('news.news') }}">All market news</a>
+    </div>
+</div>
+
+{% include "_flash.html" %}
+
+<div class="row g-4">
+    <!-- LEFT COLUMN: News -->
+    <div class="col-lg-8">
+        <section class="card app-panel mb-4" aria-labelledby="general-market-news">
+            <div class="news-panel-header">
+                <h2 class="section-title" id="general-market-news">General Market News</h2>
+                <span class="app-pill app-pill-secondary">Market</span>
+            </div>
+            <div class="card-body p-0">
+                <ul class="news-list">
+                    {% for item in general_news %}
+                    <li class="news-item">
+                        <a href="{{ item.link }}" target="_blank" rel="noopener" class="news-link">{{ item.title }}</a>
+                        <small class="news-meta">{{ item.published | format_datetime }}</small>
+                    </li>
+                    {% else %}
+                    <li class="news-item app-empty-state">No general market news is available right now.</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </section>
+
+        {% for ticker, news_list in company_news.items() %}
+        <section class="card app-panel mb-4" aria-labelledby="company-news-{{ ticker }}">
+            <div class="news-panel-header">
+                <h2 class="section-title" id="company-news-{{ ticker }}">{{ company_names.get(ticker, ticker) }}</h2>
+                <span class="app-pill app-pill-primary">{{ ticker }}</span>
+            </div>
+            <div class="card-body p-0">
+                <ul class="news-list">
+                    {% for item in news_list %}
+                    <li class="news-item">
+                        <a href="{{ item.link }}" target="_blank" rel="noopener" class="news-link">{{ item.title }}</a>
+                        <small class="news-meta">{{ item.published | format_datetime }}</small>
+                    </li>
+                    {% else %}
+                    <li class="news-item app-empty-state">No headlines for {{ ticker }} right now.</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </section>
+        {% endfor %}
+    </div>
+
+    <!-- RIGHT COLUMN: Favorites Table -->
+    <div class="col-lg-4">
+        <div class="sticky-wrapper">
+            <section class="app-table-card mb-4" aria-labelledby="favorites-heading">
+                <div class="app-panel-header">
+                    <h2 class="section-title" id="favorites-heading">Favorites</h2>
+                    <span class="app-pill app-pill-primary">Live</span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-striped mb-0 text-center align-middle" id="favorites-table">
+                        <caption class="visually-hidden">Favourite tickers with latest price and change</caption>
+                        <thead class="table-light">
+                            <tr>
+                                <th scope="col">Name</th>
+                                <th scope="col">Price</th>
+                                <th scope="col">Change</th>
+                                <th scope="col">Time</th>
+                            </tr>
+                        </thead>
+                        <tbody id="favorites-body">
+                            {% for favorite in favorites %}
+                            <tr data-symbol="{{ favorite.symbol }}">
+                                <td><a class="news-link" href="{{ url_for('chart.selected_chart', symbol=favorite.symbol) }}">{{ favorite.name }}</a></td>
+                                <td class="favorite-price" aria-label="Loading price">—</td>
+                                <td class="favorite-change" aria-label="Loading change">—</td>
+                                <td class="favorite-time" aria-label="Loading time">—</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="app-empty-state">No favorites yet. Add one from a chart.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
 
 <script src="{{ url_for('static', filename='js/news.js') }}"></script>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/news2.css')}}">
-{% endblock %}  
+{% endblock %}

@@ -13,6 +13,19 @@ document.addEventListener("DOMContentLoaded", () => {
   const panThreshold = 5;
   let isLoading = false;
 
+  // Central palette (theme.css) shared with the rest of the UI.
+  const theme = window.AppTheme;
+  const colors = {
+    line: theme ? theme.color("--app-chart-line", "#1d4ed8") : "#1d4ed8",
+    lineFill: theme ? theme.rgba("--app-chart-line", 0.16, "#1d4ed8") : "rgba(29, 78, 216, 0.16)",
+    up: theme ? theme.color("--app-chart-up", "#15803d") : "#15803d",
+    down: theme ? theme.color("--app-chart-down", "#b42318") : "#b42318",
+    neutral: theme ? theme.color("--app-chart-neutral", "#64748b") : "#64748b",
+    grid: theme ? theme.color("--app-chart-grid", "#e8edf5") : "#e8edf5",
+    text: theme ? theme.color("--app-chart-text", "#5b6b82") : "#5b6b82",
+    tooltipBg: theme ? theme.color("--app-tooltip-bg", "#0b1f3a") : "#0b1f3a",
+  };
+
   function setDataset(rawOhlc) {
     stockChart.data.datasets[0].data = chartType === "line"
       ? rawOhlc.map((point) => ({ x: Date.parse(point.x), y: point.c }))
@@ -48,6 +61,7 @@ document.addEventListener("DOMContentLoaded", () => {
       time: { unit: isTooltipShortLabel(interval) ? "day" : "hour" },
       ticks: {
         source: "auto", autoSkip: true, maxRotation: 0, maxTicksLimit: 5, minTicksLimit: 5,
+        color: colors.text,
         callback(value) {
           const date = new Date(value);
           const pad = (number) => String(number).padStart(2, "0");
@@ -55,6 +69,8 @@ document.addEventListener("DOMContentLoaded", () => {
           return isAxisShortLabel(interval) ? dateLabel : `${dateLabel} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
         },
       },
+      grid: { color: colors.grid },
+      border: { color: colors.grid },
     };
   }
 
@@ -68,8 +84,8 @@ document.addEventListener("DOMContentLoaded", () => {
   function createDataset(type) {
     const rawOhlc = dataController.getData();
     return type === "line"
-      ? { data: rawOhlc.map((point) => ({ x: Date.parse(point.x), y: point.c })), borderColor: "blue", backgroundColor: "lightblue", fill: false, tension: 0.3 }
-      : { data: rawOhlc.map((point) => ({ x: Date.parse(point.x), o: point.o, h: point.h, l: point.l, c: point.c })), color: { up: "green", down: "red", unchanged: "gray" } };
+      ? { data: rawOhlc.map((point) => ({ x: Date.parse(point.x), y: point.c })), borderColor: colors.line, backgroundColor: colors.lineFill, fill: false, tension: 0.3 }
+      : { data: rawOhlc.map((point) => ({ x: Date.parse(point.x), o: point.o, h: point.h, l: point.l, c: point.c })), color: { up: colors.up, down: colors.down, unchanged: colors.neutral } };
   }
 
   function createChart(type) {
@@ -79,22 +95,49 @@ document.addEventListener("DOMContentLoaded", () => {
       options: {
         responsive: true, maintainAspectRatio: false,
         plugins: {
-          tooltip: { mode: "index", intersect: false, callbacks: { title: createTooltip } },
+          tooltip: {
+            mode: "index",
+            intersect: false,
+            backgroundColor: colors.tooltipBg,
+            titleColor: "#ffffff",
+            bodyColor: "#ffffff",
+            borderColor: colors.tooltipBg,
+            borderWidth: 1,
+            cornerRadius: 8,
+            padding: 10,
+            callbacks: { title: createTooltip },
+          },
           legend: { display: false },
           zoom: { pan: { enabled: false, mode: "x" }, zoom: { wheel: { enabled: true }, mode: "x" } },
         },
-        scales: { x: createTimeScale(chartInterval), y: { beginAtZero: false } },
+        scales: {
+          x: createTimeScale(chartInterval),
+          y: {
+            beginAtZero: false,
+            grid: { color: colors.grid },
+            ticks: { color: colors.text },
+            border: { color: colors.grid },
+          },
+        },
       },
     });
+  }
+
+  function setChartTypePressed(activeType) {
+    [["btn-line", "line"], ["btn-candlestick", "candlestick"], ["btn-ohlc", "ohlc"]]
+      .forEach(([id, type]) => {
+        const button = document.getElementById(id);
+        const pressed = activeType === type;
+        button.classList.toggle("chart-btn-active", pressed);
+        button.setAttribute("aria-pressed", String(pressed));
+      });
   }
 
   function switchChartType(newType) {
     chartType = newType;
     stockChart.destroy();
     stockChart = createChart(chartType);
-    document.getElementById("btn-line").classList.toggle("chart-btn-active", newType === "line");
-    document.getElementById("btn-candlestick").classList.toggle("chart-btn-active", newType === "candlestick");
-    document.getElementById("btn-ohlc").classList.toggle("chart-btn-active", newType === "ohlc");
+    setChartTypePressed(newType);
   }
 
   async function loadData(interval, intervalButton, oldIntervalButton) {
@@ -105,7 +148,9 @@ document.addEventListener("DOMContentLoaded", () => {
     stockChart.update();
     stockChart.resetZoom();
     intervalButton.classList.add("chart-btn-active");
+    intervalButton.setAttribute("aria-pressed", "true");
     oldIntervalButton.classList.remove("chart-btn-active");
+    oldIntervalButton.setAttribute("aria-pressed", "false");
   }
 
   const ctx = document.getElementById("stockChart").getContext("2d");
@@ -120,6 +165,8 @@ document.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => favIcon.classList.remove("active"), 200);
     favIcon.classList.toggle("fas", !isFav);
     favIcon.classList.toggle("far", isFav);
+    favBtn.setAttribute("aria-pressed", String(!isFav));
+    favBtn.setAttribute("aria-label", `${isFav ? "Add" : "Remove"} ${currentName} ${isFav ? "to" : "from"} favorites`);
     fetch(`/toggle_favorite/${encodeURIComponent(currentSymbol)}?name=${encodeURIComponent(currentName)}`, { method: "POST" })
       .then((response) => response.json()).then((data) => console.log("Favorite updated:", data))
       .catch((error) => console.error("Error updating favorite:", error));

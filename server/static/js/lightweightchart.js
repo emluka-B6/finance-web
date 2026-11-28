@@ -54,10 +54,23 @@ function initLightweightChart() {
     onLoadingChange: (loading) => { isLoading = loading; },
   });
 
+  // Read the palette from theme.css so both chart providers stay consistent
+  // with the rest of the interface.
+  const theme = window.AppTheme;
+  const themeColor = (name, fallback) => (theme ? theme.color(name, fallback) : fallback);
   const colors = {
-    upColor: "#26a69a", downColor: "#ef5350", borderUpColor: "#26a69a",
-    borderDownColor: "#ef5350", wickUpColor: "#26a69a", wickDownColor: "#ef5350",
-    lineColor: "#2962FF", lineWidth: 2,
+    upColor: themeColor("--app-chart-up", "#15803d"),
+    downColor: themeColor("--app-chart-down", "#b42318"),
+    borderUpColor: themeColor("--app-chart-up", "#15803d"),
+    borderDownColor: themeColor("--app-chart-down", "#b42318"),
+    wickUpColor: themeColor("--app-chart-up", "#15803d"),
+    wickDownColor: themeColor("--app-chart-down", "#b42318"),
+    lineColor: themeColor("--app-chart-line", "#1d4ed8"),
+    lineWidth: 2,
+    background: themeColor("--app-surface", "#ffffff"),
+    textColor: themeColor("--app-chart-text", "#5b6b82"),
+    gridColor: themeColor("--app-chart-grid", "#e8edf5"),
+    borderColor: themeColor("--app-border", "#dde4ef"),
   };
 
   function createChart() {
@@ -66,11 +79,11 @@ function initLightweightChart() {
     chart = LightweightCharts.createChart(container, {
       width: containerParent.clientWidth - 32,
       height: 400,
-      layout: { background: { type: "solid", color: "white" }, textColor: "#333" },
-      grid: { vertLines: { color: "#f0f0f0" }, horzLines: { color: "#f0f0f0" } },
+      layout: { background: { type: "solid", color: colors.background }, textColor: colors.textColor },
+      grid: { vertLines: { color: colors.gridColor }, horzLines: { color: colors.gridColor } },
       crosshair: { mode: (LightweightCharts.CrosshairMode || { Normal: 0 }).Normal },
-      rightPriceScale: { borderColor: "#cccccc" },
-      timeScale: { borderColor: "#cccccc", timeVisible: true, secondsVisible: false },
+      rightPriceScale: { borderColor: colors.borderColor },
+      timeScale: { borderColor: colors.borderColor, timeVisible: true, secondsVisible: false },
     });
     window.addEventListener("resize", () => {
       if (chart) chart.applyOptions({ width: containerParent.clientWidth - 32 });
@@ -113,9 +126,13 @@ function initLightweightChart() {
     chartType = newType;
     createSeries(newType);
     requestAnimationFrame(autoFitPriceScale);
-    document.getElementById("btn-line").classList.toggle("chart-btn-active", newType === "line");
-    document.getElementById("btn-candlestick").classList.toggle("chart-btn-active", newType === "candlestick");
-    document.getElementById("btn-ohlc").classList.toggle("chart-btn-active", newType === "ohlc");
+    [["btn-line", "line"], ["btn-candlestick", "candlestick"], ["btn-ohlc", "ohlc"]]
+      .forEach(([id, type]) => {
+        const button = document.getElementById(id);
+        const pressed = newType === type;
+        button.classList.toggle("chart-btn-active", pressed);
+        button.setAttribute("aria-pressed", String(pressed));
+      });
   }
 
   async function loadData(interval, intervalButton, oldIntervalButton) {
@@ -125,7 +142,9 @@ function initLightweightChart() {
     chart.timeScale().fitContent();
     requestAnimationFrame(autoFitPriceScale);
     intervalButton.classList.add("chart-btn-active");
+    intervalButton.setAttribute("aria-pressed", "true");
     oldIntervalButton.classList.remove("chart-btn-active");
+    oldIntervalButton.setAttribute("aria-pressed", "false");
   }
 
   function normalizeVisibleValue(value) {
@@ -152,6 +171,8 @@ function initLightweightChart() {
     setTimeout(() => favIcon.classList.remove("active"), 200);
     favIcon.classList.toggle("fas", !isFav);
     favIcon.classList.toggle("far", isFav);
+    favBtn.setAttribute("aria-pressed", String(!isFav));
+    favBtn.setAttribute("aria-label", `${isFav ? "Add" : "Remove"} ${currentName} ${isFav ? "to" : "from"} favorites`);
     fetch(`/toggle_favorite/${encodeURIComponent(currentSymbol)}?name=${encodeURIComponent(currentName)}`, { method: "POST" })
       .then((response) => response.json()).then((data) => console.log("Favorite updated:", data))
       .catch((error) => console.error("Error updating favorite:", error));

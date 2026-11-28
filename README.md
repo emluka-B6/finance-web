@@ -23,6 +23,15 @@ A Flask-based finance dashboard for viewing market news, stock tables, interacti
 - `yfinance`, pandas, and Yahoo Finance RSS/search endpoints for market data
 - Chart.js and Lightweight Charts for browser-side charting
 
+## UI theme
+
+All application styling lives in `server/static/css/theme.css`. The design tokens at the top of that file (brand blue primary, orange secondary, semantic colours, corner radii, shadows and spacing) drive the whole interface. Change a token there to re-theme every view at once.
+
+- Primary blue is used for selected/active states, links and primary actions.
+- Orange is the supporting brand accent (page-title rule, panel accents, secondary call to action and highlights).
+- Cards, panels, dropdowns, inputs, buttons and table frames are rounded via the `--app-radius-*` tokens.
+- Charts read the same palette through `server/static/js/theme.js`, which resolves `--app-chart-*` CSS variables for Chart.js and Lightweight Charts.
+
 ## Prerequisites
 
 - Python 3.10 or newer

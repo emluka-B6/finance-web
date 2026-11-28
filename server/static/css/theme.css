@@ -1,0 +1,1447 @@
+/* ==========================================================================
+   Finance Web - central UI theme
+   --------------------------------------------------------------------------
+   This file is the single source of truth for the application's look & feel.
+   To re-brand the whole app, edit the tokens in the ":root" block below -
+   every view, Bootstrap component override and chart (through theme.js)
+   follows them.
+
+   Brand rules:
+     * Primary   (blue)   - selected/active states, primary actions, links.
+     * Secondary (orange) - supporting accent: page title bar, secondary
+                            calls to action, highlights. Never used for body
+                            text on light surfaces (contrast is too low).
+     * Panels, cards, table frames, dropdowns, inputs and buttons are rounded.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ---- Brand palette ---------------------------------------------------- */
+  --app-primary: #1d4ed8;
+  --app-primary-rgb: 29, 78, 216;
+  --app-primary-hover: #1e40af;
+  --app-primary-active: #1e3a8a;
+  --app-primary-soft: #eaf0ff;
+  --app-primary-softer: #f5f8ff;
+  --app-on-primary: #ffffff;
+
+  --app-secondary: #c2410c;
+  --app-secondary-rgb: 194, 65, 12;
+  --app-secondary-hover: #9a3412;
+  --app-secondary-soft: #fff1e6;
+  --app-accent: #f59e0b;
+  --app-accent-soft: #fff7e6;
+
+  /* ---- Navigation ------------------------------------------------------- */
+  --app-navbar-bg: #0b1f3a;
+  --app-navbar-bg-soft: #12294a;
+  --app-navbar-text: rgba(255, 255, 255, 0.76);
+  --app-navbar-text-strong: #ffffff;
+  --app-navbar-border: rgba(255, 255, 255, 0.12);
+  --app-navbar-height: 4rem;
+
+  /* ---- Surfaces and text ------------------------------------------------ */
+  --app-bg: #f4f6fb;
+  --app-surface: #ffffff;
+  --app-surface-muted: #f3f6fb;
+  --app-surface-hover: #f8faff;
+  --app-border: #dde4ef;
+  --app-border-strong: #c6d0e0;
+  --app-text: #16233a;
+  --app-text-muted: #5b6b82;
+
+  /* ---- Semantic colours (still AA on white) ----------------------------- */
+  --app-success: #15803d;
+  --app-success-soft: #e8f6ee;
+  --app-success-border: #b7e4c7;
+  --app-danger: #b42318;
+  --app-danger-soft: #fdecea;
+  --app-danger-border: #f5c2bd;
+  --app-warning: #b45309;
+  --app-warning-soft: #fff7e6;
+  --app-warning-border: #f6d488;
+  --app-info-soft: var(--app-primary-soft);
+  --app-info-border: #c7d7fe;
+
+  /* ---- Charts (consumed by theme.js) ----------------------------------- */
+  --app-chart-line: var(--app-primary);
+  --app-chart-up: #15803d;
+  --app-chart-down: #b42318;
+  --app-chart-neutral: #64748b;
+  --app-chart-grid: #e8edf5;
+  --app-chart-text: #5b6b82;
+  --app-tooltip-bg: #0b1f3a;
+
+  /* ---- Shape and depth -------------------------------------------------- */
+  --app-radius-xs: 6px;
+  --app-radius-sm: 10px;
+  --app-radius-md: 12px;
+  --app-radius-lg: 16px;
+  --app-radius-xl: 22px;
+  --app-radius-pill: 999px;
+
+  --app-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --app-shadow-sm: 0 3px 10px rgba(16, 24, 40, 0.06);
+  --app-shadow-md: 0 10px 24px rgba(16, 24, 40, 0.08);
+  --app-shadow-lg: 0 20px 44px rgba(16, 24, 40, 0.14);
+
+  --app-ring: 0 0 0 0.25rem rgba(var(--app-primary-rgb), 0.22);
+  --app-ring-secondary: 0 0 0 0.25rem rgba(var(--app-secondary-rgb), 0.22);
+
+  --app-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, "Noto Sans", sans-serif;
+  --app-transition: 150ms ease;
+
+  /* ---- Bootstrap variable bridge ---------------------------------------
+     Bootstrap ships compiled component colours, so the most-used components
+     are re-mapped explicitly further down. These tokens cover the rest. */
+  --bs-body-bg: var(--app-bg);
+  --bs-body-color: var(--app-text);
+  --bs-secondary-color: var(--app-text-muted);
+  --bs-border-color: var(--app-border);
+  --bs-border-color-translucent: rgba(22, 35, 58, 0.12);
+  --bs-border-radius: var(--app-radius-sm);
+  --bs-border-radius-sm: var(--app-radius-xs);
+  --bs-border-radius-lg: var(--app-radius-md);
+  --bs-border-radius-xl: var(--app-radius-lg);
+  --bs-border-radius-xxl: var(--app-radius-xl);
+  --bs-border-radius-pill: var(--app-radius-pill);
+  --bs-primary: var(--app-primary);
+  --bs-primary-rgb: var(--app-primary-rgb);
+  --bs-success: var(--app-success);
+  --bs-success-rgb: 21, 128, 61;
+  --bs-danger: var(--app-danger);
+  --bs-danger-rgb: 180, 35, 24;
+  --bs-warning: var(--app-warning);
+  --bs-warning-rgb: 180, 83, 9;
+  --bs-link-color: var(--app-primary);
+  --bs-link-color-rgb: var(--app-primary-rgb);
+  --bs-link-hover-color: var(--app-primary-hover);
+  --bs-link-hover-color-rgb: 30, 64, 175;
+  --bs-focus-ring-color: rgba(var(--app-primary-rgb), 0.25);
+}
+
+/* ==========================================================================
+   Base
+   ========================================================================== */
+
+html {
+  scroll-behavior: smooth;
+}
+
+body,
+.app-body {
+  background-color: var(--app-bg);
+  color: var(--app-text);
+  font-family: var(--app-font-sans);
+  padding-top: calc(var(--app-navbar-height) + 1rem);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  color: var(--app-text);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+a {
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.18em;
+  transition: color var(--app-transition);
+}
+
+a:hover {
+  color: var(--app-primary-hover);
+}
+
+::selection {
+  background-color: var(--app-primary);
+  color: var(--app-on-primary);
+}
+
+:focus-visible {
+  outline: 3px solid rgba(var(--app-primary-rgb), 0.55);
+  outline-offset: 2px;
+}
+
+hr {
+  border-color: var(--app-border);
+  opacity: 1;
+}
+
+code {
+  color: var(--app-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* Bootstrap's .text-muted is a semantic secondary text colour, so keep it
+   neutral instead of the brand's orange secondary. */
+.text-muted {
+  color: var(--app-text-muted) !important;
+}
+
+/* Skip link: hidden until keyboard-focused, then a clear floating button. */
+.app-skip-link {
+  background: var(--app-surface);
+  border: 2px solid var(--app-primary);
+  border-radius: var(--app-radius-sm);
+  box-shadow: var(--app-shadow-md);
+  color: var(--app-primary);
+  font-weight: 700;
+  left: -9999px;
+  padding: 0.6rem 1rem;
+  position: fixed;
+  top: 0.75rem;
+  z-index: 1100;
+}
+
+.app-skip-link:focus {
+  left: 0.75rem;
+}
+
+.app-main {
+  padding-bottom: 3rem;
+  padding-top: 1.25rem;
+}
+
+/* ==========================================================================
+   Page header (one consistent heading block on every view)
+   ========================================================================== */
+
+.app-page-header {
+  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: space-between;
+  margin-bottom: 1.5rem;
+}
+
+.app-page-heading {
+  min-width: 0;
+}
+
+.app-page-title {
+  font-size: clamp(1.5rem, 1.15rem + 1.2vw, 2rem);
+  line-height: 1.15;
+  margin: 0;
+}
+
+/* Brand signature: a short blue -> orange rule under every page title. */
+.app-page-title::after {
+  background: linear-gradient(
+    90deg,
+    var(--app-primary) 0 55%,
+    var(--app-secondary) 55% 100%
+  );
+  border-radius: var(--app-radius-pill);
+  content: "";
+  display: block;
+  height: 4px;
+  margin-top: 0.55rem;
+  width: 3.5rem;
+}
+
+.app-page-subtitle {
+  color: var(--app-text-muted);
+  margin: 0.55rem 0 0;
+  max-width: 62ch;
+}
+
+.app-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* ==========================================================================
+   Panels and cards (rounded frames everywhere)
+   ========================================================================== */
+
+.card {
+  --bs-card-border-radius: var(--app-radius-lg);
+  --bs-card-border-color: var(--app-border);
+  --bs-card-bg: var(--app-surface);
+  --bs-card-cap-bg: var(--app-surface);
+  --bs-card-inner-border-radius: calc(var(--app-radius-lg) - 1px);
+  background-clip: border-box;
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-lg);
+  box-shadow: var(--app-shadow-sm);
+  color: var(--app-text);
+}
+
+.card-body {
+  padding: 1.25rem;
+}
+
+.card-header,
+.card-footer {
+  background-color: var(--app-surface);
+  border-color: var(--app-border);
+  color: var(--app-text);
+  font-weight: 600;
+}
+
+.card-header {
+  border-radius: var(--app-radius-lg) var(--app-radius-lg) 0 0 !important;
+  padding: 1rem 1.25rem;
+}
+
+.app-panel {
+  overflow: hidden;
+}
+
+.app-panel-header {
+  align-items: center;
+  border-bottom: 1px solid var(--app-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: space-between;
+  padding: 1rem 1.25rem;
+}
+
+.app-panel-title,
+.section-title {
+  align-items: center;
+  color: var(--app-text);
+  display: flex;
+  font-size: 1.05rem;
+  font-weight: 700;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+/* Orange accent bar identifies panel titles without competing with selections. */
+.app-panel-title::before,
+.section-title::before {
+  background: var(--app-secondary);
+  border-radius: var(--app-radius-pill);
+  content: "";
+  flex: 0 0 auto;
+  height: 1.05em;
+  width: 4px;
+}
+
+.app-panel-subtitle {
+  color: var(--app-text-muted);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+/* Small status pills / counters */
+.app-pill {
+  align-items: center;
+  border-radius: var(--app-radius-pill);
+  display: inline-flex;
+  font-size: 0.75rem;
+  font-weight: 700;
+  gap: 0.35rem;
+  letter-spacing: 0.02em;
+  padding: 0.25rem 0.65rem;
+  white-space: nowrap;
+}
+
+.app-pill-primary {
+  background: var(--app-primary-soft);
+  color: var(--app-primary-hover);
+}
+
+.app-pill-secondary {
+  background: var(--app-secondary-soft);
+  color: var(--app-secondary-hover);
+}
+
+/* ==========================================================================
+   Navbar and dropdown menus
+   ========================================================================== */
+
+.app-navbar {
+  background-color: var(--app-navbar-bg);
+  border-bottom: 1px solid var(--app-navbar-border);
+  box-shadow: 0 6px 18px rgba(6, 16, 33, 0.18);
+  min-height: var(--app-navbar-height);
+  padding-block: 0.4rem;
+}
+
+.app-navbar .navbar-brand {
+  align-items: center;
+  color: var(--app-navbar-text-strong);
+  display: inline-flex;
+  font-weight: 700;
+  gap: 0.55rem;
+  letter-spacing: -0.01em;
+  margin-right: 1rem;
+}
+
+.app-navbar .navbar-brand:hover,
+.app-navbar .navbar-brand:focus {
+  color: var(--app-navbar-text-strong);
+}
+
+.app-navbar .navbar-brand img {
+  border-radius: var(--app-radius-xs);
+  display: block;
+}
+
+.app-navbar .navbar-toggler {
+  border-color: var(--app-navbar-border);
+  border-radius: var(--app-radius-sm);
+  color: var(--app-navbar-text-strong);
+}
+
+.app-navbar .navbar-toggler:focus {
+  box-shadow: var(--app-ring);
+}
+
+.app-navbar .nav-link {
+  border-radius: var(--app-radius-sm);
+  color: var(--app-navbar-text);
+  font-weight: 500;
+  padding: 0.45rem 0.7rem;
+  transition: background-color var(--app-transition), color var(--app-transition);
+}
+
+.app-navbar .nav-link:hover,
+.app-navbar .nav-link:focus-visible,
+.app-navbar .nav-item.dropdown:hover > .nav-link {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: var(--app-navbar-text-strong);
+}
+
+/* Current section: white text plus the orange secondary accent marker. */
+.app-navbar .nav-link.active {
+  background-color: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 -3px 0 var(--app-secondary);
+  color: var(--app-navbar-text-strong);
+}
+
+.app-navbar .nav-link:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Blue focus rings are hard to see on the dark navbar; use the orange accent. */
+.app-navbar .navbar-brand:focus-visible,
+.app-navbar .nav-link:focus-visible,
+.app-navbar .dropdown-item:focus-visible,
+.app-navbar .navbar-toggler:focus-visible,
+.app-navbar .btn:focus-visible {
+  outline: 3px solid var(--app-accent);
+  outline-offset: 2px;
+}
+
+.app-navbar .dropdown-menu {
+  --bs-dropdown-bg: var(--app-navbar-bg-soft);
+  --bs-dropdown-border-color: var(--app-navbar-border);
+  --bs-dropdown-border-radius: var(--app-radius-md);
+  --bs-dropdown-padding-y: 0.4rem;
+  --bs-dropdown-link-color: var(--app-navbar-text);
+  --bs-dropdown-link-hover-bg: var(--app-primary);
+  --bs-dropdown-link-hover-color: #ffffff;
+  --bs-dropdown-link-active-bg: var(--app-primary);
+  --bs-dropdown-link-active-color: #ffffff;
+  background-color: var(--app-navbar-bg-soft);
+  border: 1px solid var(--app-navbar-border);
+  border-radius: var(--app-radius-md);
+  box-shadow: var(--app-shadow-lg);
+  margin-top: 0.35rem;
+  min-width: 12rem;
+  padding: 0.4rem;
+}
+
+.app-navbar .dropdown-item {
+  border-radius: var(--app-radius-xs);
+  color: var(--app-navbar-text);
+  font-weight: 500;
+  padding: 0.45rem 0.65rem;
+  transition: background-color var(--app-transition), color var(--app-transition);
+  white-space: nowrap;
+}
+
+.app-navbar .dropdown-item:hover,
+.app-navbar .dropdown-item:focus {
+  background-color: var(--app-primary);
+  color: #ffffff;
+}
+
+/* Selected menu entry: primary blue plus a slim secondary accent bar. */
+.app-navbar .dropdown-item.active,
+.app-navbar .dropdown-item:active {
+  background-color: var(--app-primary);
+  box-shadow: inset 3px 0 0 var(--app-accent);
+  color: #ffffff;
+}
+
+.app-navbar .dropdown-item-text,
+.app-navbar .app-dropdown-empty {
+  color: var(--app-navbar-text);
+  display: block;
+  opacity: 0.7;
+  padding: 0.45rem 0.65rem;
+}
+
+.app-navbar .dropdown-divider {
+  border-color: var(--app-navbar-border);
+  margin: 0.35rem 0.25rem;
+  opacity: 1;
+}
+
+/* Two-column layout used by the Poland dropdown */
+.dropdown-columns-wrapper {
+  display: flex;
+  flex-wrap: nowrap;
+}
+
+.dropdown-column {
+  flex: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.dropdown-column .dropdown-item {
+  white-space: nowrap;
+}
+
+/* Desktop discovery aid: hovering the parent opens the menu. Click/keyboard
+   support comes from Bootstrap's dropdown JavaScript (data-bs-toggle). */
+@media (min-width: 1200px) {
+  .app-navbar .nav-item.dropdown:hover > .dropdown-menu {
+    display: block;
+  }
+}
+
+/* User avatar in the navbar */
+.user-avatar {
+  align-items: center;
+  background-color: var(--app-primary);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  color: var(--app-on-primary);
+  display: inline-flex;
+  font-size: 0.9rem;
+  font-weight: 700;
+  height: 36px;
+  justify-content: center;
+  text-decoration: none;
+  transition: background-color var(--app-transition), border-color var(--app-transition);
+  width: 36px;
+}
+
+.user-avatar:hover,
+.user-avatar:focus {
+  background-color: var(--app-primary-hover);
+  border-color: rgba(255, 255, 255, 0.6);
+  color: var(--app-on-primary);
+}
+
+/* Ghost buttons used on the dark navbar */
+.btn-nav-ghost {
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: rgba(255, 255, 255, 0.38);
+  --bs-btn-color: #ffffff;
+  --bs-btn-hover-bg: rgba(255, 255, 255, 0.14);
+  --bs-btn-hover-border-color: rgba(255, 255, 255, 0.7);
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-active-bg: rgba(255, 255, 255, 0.2);
+  --bs-btn-active-border-color: #ffffff;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-focus-shadow-rgb: var(--app-primary-rgb);
+}
+
+.app-navbar .container-fluid {
+  gap: 0.5rem;
+}
+
+.app-navbar-actions {
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   Live search in the navbar
+   ========================================================================== */
+
+.app-search {
+  margin: 0;
+}
+
+.app-search-input {
+  background-color: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--app-navbar-border);
+  border-radius: var(--app-radius-pill);
+  color: #ffffff;
+  min-width: 12rem;
+  padding: 0.45rem 0.95rem;
+  transition: background-color var(--app-transition), border-color var(--app-transition);
+}
+
+.app-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.app-search-input:focus {
+  background-color: var(--app-surface);
+  border-color: var(--app-primary);
+  box-shadow: var(--app-ring);
+  color: var(--app-text);
+}
+
+.search-list {
+  background-color: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-md);
+  box-shadow: var(--app-shadow-lg);
+  list-style: none;
+  margin-top: 0.45rem;
+  max-height: 21rem;
+  overflow-y: auto;
+  padding: 0.35rem;
+  z-index: 1050;
+}
+
+.search-list:empty {
+  display: none;
+}
+
+.search-list-item {
+  list-style: none;
+}
+
+.app-search-option {
+  background: transparent;
+  border: 0;
+  border-radius: var(--app-radius-xs);
+  color: var(--app-text);
+  cursor: pointer;
+  display: block;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  padding: 0.5rem 0.65rem;
+  text-align: left;
+  transition: background-color var(--app-transition);
+  width: 100%;
+}
+
+.app-search-option strong {
+  color: var(--app-primary);
+}
+
+.app-search-option:hover,
+.app-search-option:focus-visible {
+  background-color: var(--app-primary-soft);
+  color: var(--app-text);
+}
+
+/* ==========================================================================
+   Tables (always wrapped in a rounded .app-table-card frame)
+   ========================================================================== */
+
+.app-table-card {
+  background-color: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-lg);
+  box-shadow: var(--app-shadow-sm);
+  overflow: hidden;
+}
+
+.app-table-card .table {
+  margin-bottom: 0;
+}
+
+.table {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--app-text);
+  --bs-table-border-color: var(--app-border);
+  --bs-table-striped-bg: var(--app-primary-softer);
+  --bs-table-striped-color: var(--app-text);
+  --bs-table-hover-bg: var(--app-primary-soft);
+  --bs-table-hover-color: var(--app-text);
+  --bs-table-active-bg: var(--app-primary-soft);
+  font-size: 0.925rem;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.table > :not(caption) > * > * {
+  border-bottom-color: var(--app-border);
+  padding: 0.8rem 1rem;
+}
+
+.table > thead {
+  background-color: var(--app-surface-muted);
+}
+
+.table > thead th {
+  background-color: var(--app-surface-muted);
+  border-bottom: 1px solid var(--app-border);
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding-bottom: 0.7rem;
+  padding-top: 0.7rem;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.table > tbody > tr:last-child > * {
+  border-bottom-width: 0;
+}
+
+/* Row hover is a light primary tint, matching other selected states. */
+.table > tbody > tr:hover > * {
+  box-shadow: inset 0 0 0 9999px var(--app-primary-soft);
+}
+
+.table-light {
+  --bs-table-bg: var(--app-surface-muted);
+  --bs-table-color: var(--app-text-muted);
+}
+
+.app-table-card .table th:first-child,
+.app-table-card .table td:first-child {
+  padding-left: 1.25rem;
+  text-align: left;
+}
+
+.app-empty-state {
+  color: var(--app-text-muted);
+  padding: 2rem 1rem !important;
+  text-align: center;
+}
+
+/* Market movement colours (semantic, independent from the brand palette). */
+.text-gain {
+  color: var(--app-success) !important;
+  font-weight: 600;
+}
+
+.text-loss {
+  color: var(--app-danger) !important;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   Buttons
+   ========================================================================== */
+
+.btn {
+  --bs-btn-border-radius: var(--app-radius-sm);
+  --bs-btn-focus-box-shadow: var(--app-ring);
+  --bs-btn-font-weight: 600;
+  --bs-btn-padding-x: 0.95rem;
+  --bs-btn-padding-y: 0.5rem;
+  transition: background-color var(--app-transition), border-color var(--app-transition),
+    color var(--app-transition), box-shadow var(--app-transition);
+}
+
+.btn-sm {
+  --bs-btn-border-radius: var(--app-radius-xs);
+  --bs-btn-padding-x: 0.7rem;
+  --bs-btn-padding-y: 0.35rem;
+}
+
+/* Primary = blue. Selected/primary actions use the same blue everywhere. */
+.btn-primary {
+  --bs-btn-bg: var(--app-primary);
+  --bs-btn-border-color: var(--app-primary);
+  --bs-btn-color: var(--app-on-primary);
+  --bs-btn-disabled-bg: var(--app-primary);
+  --bs-btn-disabled-border-color: var(--app-primary);
+  --bs-btn-hover-bg: var(--app-primary-hover);
+  --bs-btn-hover-border-color: var(--app-primary-hover);
+  --bs-btn-hover-color: var(--app-on-primary);
+  --bs-btn-active-bg: var(--app-primary-active);
+  --bs-btn-active-border-color: var(--app-primary-active);
+  --bs-btn-active-color: var(--app-on-primary);
+  --bs-btn-focus-shadow-rgb: var(--app-primary-rgb);
+}
+
+/* Secondary brand call to action = orange. */
+.btn-accent {
+  --bs-btn-bg: var(--app-secondary);
+  --bs-btn-border-color: var(--app-secondary);
+  --bs-btn-color: #ffffff;
+  --bs-btn-disabled-bg: var(--app-secondary);
+  --bs-btn-disabled-border-color: var(--app-secondary);
+  --bs-btn-hover-bg: var(--app-secondary-hover);
+  --bs-btn-hover-border-color: var(--app-secondary-hover);
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-active-bg: #7c2d12;
+  --bs-btn-active-border-color: #7c2d12;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-focus-shadow-rgb: var(--app-secondary-rgb);
+}
+
+.btn-success {
+  --bs-btn-bg: var(--app-success);
+  --bs-btn-border-color: var(--app-success);
+  --bs-btn-hover-bg: #116b33;
+  --bs-btn-hover-border-color: #116b33;
+  --bs-btn-active-bg: #0d5528;
+  --bs-btn-active-border-color: #0d5528;
+  --bs-btn-focus-shadow-rgb: 21, 128, 61;
+}
+
+.btn-danger {
+  --bs-btn-bg: var(--app-danger);
+  --bs-btn-border-color: var(--app-danger);
+  --bs-btn-hover-bg: #96190f;
+  --bs-btn-hover-border-color: #96190f;
+  --bs-btn-active-bg: #7f170d;
+  --bs-btn-active-border-color: #7f170d;
+  --bs-btn-focus-shadow-rgb: 180, 35, 24;
+}
+
+.btn-outline-primary {
+  --bs-btn-border-color: var(--app-primary);
+  --bs-btn-color: var(--app-primary);
+  --bs-btn-hover-bg: var(--app-primary);
+  --bs-btn-hover-border-color: var(--app-primary);
+  --bs-btn-hover-color: var(--app-on-primary);
+  --bs-btn-active-bg: var(--app-primary-active);
+  --bs-btn-active-border-color: var(--app-primary-active);
+  --bs-btn-active-color: var(--app-on-primary);
+  --bs-btn-focus-shadow-rgb: var(--app-primary-rgb);
+}
+
+.btn-outline-danger {
+  --bs-btn-border-color: var(--app-danger);
+  --bs-btn-color: var(--app-danger);
+  --bs-btn-hover-bg: var(--app-danger);
+  --bs-btn-hover-border-color: var(--app-danger);
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-active-bg: #96190f;
+  --bs-btn-active-border-color: #96190f;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-focus-shadow-rgb: 180, 35, 24;
+}
+
+.btn-outline-dark {
+  --bs-btn-border-color: var(--app-border-strong);
+  --bs-btn-color: var(--app-text);
+  --bs-btn-hover-bg: var(--app-primary);
+  --bs-btn-hover-border-color: var(--app-primary);
+  --bs-btn-hover-color: var(--app-on-primary);
+  --bs-btn-active-bg: var(--app-primary-active);
+  --bs-btn-active-border-color: var(--app-primary-active);
+  --bs-btn-active-color: var(--app-on-primary);
+  --bs-btn-focus-shadow-rgb: var(--app-primary-rgb);
+}
+
+/* Neutral secondary action on light surfaces. */
+.btn-outline-secondary {
+  --bs-btn-border-color: var(--app-border-strong);
+  --bs-btn-color: var(--app-text);
+  --bs-btn-hover-bg: var(--app-surface-muted);
+  --bs-btn-hover-border-color: var(--app-border-strong);
+  --bs-btn-hover-color: var(--app-text);
+  --bs-btn-active-bg: var(--app-primary-soft);
+  --bs-btn-active-border-color: var(--app-primary);
+  --bs-btn-active-color: var(--app-primary-hover);
+  --bs-btn-focus-shadow-rgb: var(--app-primary-rgb);
+}
+
+.btn-link {
+  color: var(--app-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.btn-link:hover,
+.btn-link:focus {
+  color: var(--app-primary-hover);
+  text-decoration: underline;
+}
+
+/* ==========================================================================
+   Forms
+   ========================================================================== */
+
+.form-label,
+.form-label-like {
+  color: var(--app-text);
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+}
+
+.form-control,
+.form-select {
+  background-color: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-sm);
+  color: var(--app-text);
+  padding: 0.6rem 0.8rem;
+  transition: border-color var(--app-transition), box-shadow var(--app-transition);
+}
+
+.form-control::placeholder {
+  color: #8a97a8;
+}
+
+.form-control:focus,
+.form-select:focus {
+  background-color: var(--app-surface);
+  border-color: var(--app-primary);
+  box-shadow: var(--app-ring);
+  color: var(--app-text);
+}
+
+.form-control:disabled,
+.form-select:disabled {
+  background-color: var(--app-surface-muted);
+  color: var(--app-text-muted);
+}
+
+.form-text {
+  color: var(--app-text-muted);
+}
+
+.form-check {
+  min-height: 1.5rem;
+}
+
+.form-check-input {
+  border-color: var(--app-border-strong);
+  cursor: pointer;
+}
+
+.form-check-input:checked {
+  background-color: var(--app-primary);
+  border-color: var(--app-primary);
+}
+
+/* White dot keeps the selected radio legible on the brand blue. */
+.form-check-input:checked[type="radio"] {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='2' fill='%23fff'/%3e%3c/svg%3e");
+}
+
+.form-check-input:focus {
+  border-color: var(--app-primary);
+  box-shadow: var(--app-ring);
+}
+
+.form-check-label {
+  cursor: pointer;
+}
+
+.invalid-feedback {
+  color: var(--app-danger);
+  font-weight: 500;
+}
+
+.was-validated .form-control:invalid,
+.was-validated .form-select:invalid,
+.form-control.is-invalid,
+.form-select.is-invalid {
+  border-color: var(--app-danger);
+}
+
+.was-validated .form-control:invalid:focus,
+.was-validated .form-select:invalid:focus,
+.form-control.is-invalid:focus,
+.form-select.is-invalid:focus {
+  border-color: var(--app-danger);
+  box-shadow: 0 0 0 0.25rem rgba(180, 35, 24, 0.2);
+}
+
+.was-validated .form-control:valid,
+.was-validated .form-select:valid {
+  border-color: var(--app-success);
+}
+
+fieldset {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+fieldset + fieldset {
+  border-top: 1px solid var(--app-border);
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+}
+
+legend {
+  float: none;
+  width: auto;
+}
+
+.app-form-card {
+  margin: 0 auto;
+  max-width: 42rem;
+}
+
+/* ==========================================================================
+   Alerts, flash messages and list groups
+   ========================================================================== */
+
+.alert {
+  align-items: flex-start;
+  border-radius: var(--app-radius-md);
+  border-width: 1px;
+  box-shadow: var(--app-shadow-xs);
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.85rem 1rem;
+}
+
+.alert-success {
+  --bs-alert-bg: var(--app-success-soft);
+  --bs-alert-border-color: var(--app-success-border);
+  --bs-alert-color: #14532d;
+}
+
+.alert-danger {
+  --bs-alert-bg: var(--app-danger-soft);
+  --bs-alert-border-color: var(--app-danger-border);
+  --bs-alert-color: #7f1d1d;
+}
+
+.alert-warning {
+  --bs-alert-bg: var(--app-warning-soft);
+  --bs-alert-border-color: var(--app-warning-border);
+  --bs-alert-color: #78350f;
+}
+
+.alert-info {
+  --bs-alert-bg: var(--app-info-soft);
+  --bs-alert-border-color: var(--app-info-border);
+  --bs-alert-color: var(--app-primary-hover);
+}
+
+.alert-primary {
+  --bs-alert-bg: var(--app-primary-soft);
+  --bs-alert-border-color: var(--app-info-border);
+  --bs-alert-color: var(--app-primary-hover);
+}
+
+.app-flash-stack {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 1.25rem;
+}
+
+.list-group {
+  border-radius: var(--app-radius-md);
+}
+
+.list-group-item {
+  background-color: transparent;
+  border-color: var(--app-border);
+  color: var(--app-text);
+  padding: 0.9rem 1.25rem;
+}
+
+.list-group-item-action:hover,
+.list-group-item-action:focus {
+  background-color: var(--app-primary-soft);
+  color: var(--app-text);
+}
+
+/* ==========================================================================
+   Authentication pages
+   ========================================================================== */
+
+.app-page-header--center {
+  align-items: center;
+  display: block;
+  margin-bottom: 1.25rem;
+  text-align: center;
+}
+
+.app-page-header--center .app-page-subtitle {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.app-page-header--center .app-page-title::after {
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.app-auth {
+  margin: 0 auto;
+  max-width: 30rem;
+}
+
+.app-auth-card .card-body {
+  padding: 2rem;
+}
+
+.app-auth-title {
+  font-size: 1.6rem;
+  margin-bottom: 0.25rem;
+  text-align: center;
+}
+
+.app-auth-subtitle {
+  color: var(--app-text-muted);
+  margin-bottom: 1.5rem;
+  text-align: center;
+}
+
+.app-auth-footer {
+  color: var(--app-text-muted);
+  margin: 1.25rem 0 0;
+  text-align: center;
+}
+
+/* ==========================================================================
+   News views
+   ========================================================================== */
+
+.news-link {
+  color: var(--app-primary);
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.news-link:hover,
+.news-link:focus {
+  color: var(--app-primary-hover);
+  text-decoration: underline;
+}
+
+.news-meta {
+  color: var(--app-text-muted);
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 0.2rem;
+}
+
+.news-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.35rem 1.25rem;
+}
+
+.news-item {
+  padding: 0.85rem 0;
+}
+
+.news-item + .news-item {
+  border-top: 1px solid var(--app-border);
+}
+
+.news-panel-header {
+  align-items: center;
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  padding: 1rem 1.25rem;
+}
+
+.sticky-wrapper {
+  position: sticky;
+  top: calc(var(--app-navbar-height) + 1rem);
+  z-index: 10;
+}
+
+/* ==========================================================================
+   Stats view
+   ========================================================================== */
+
+.app-stats-figure {
+  min-height: 20rem;
+  position: relative;
+}
+
+.app-stats-figure canvas {
+  max-width: 100%;
+}
+
+/* ==========================================================================
+   Chart view
+   ========================================================================== */
+
+.chart-view {
+  text-align: center;
+}
+
+.chart-header {
+  align-items: center;
+  display: flex;
+  gap: 1rem;
+  justify-content: center;
+  margin-bottom: 1.25rem;
+  padding-inline: 2.5rem;
+  position: relative;
+}
+
+.app-chart-title {
+  font-size: 1.35rem;
+  margin: 0;
+}
+
+.app-chart-title::after {
+  background: linear-gradient(
+    90deg,
+    var(--app-primary) 0 55%,
+    var(--app-secondary) 55% 100%
+  );
+  border-radius: var(--app-radius-pill);
+  content: "";
+  display: block;
+  height: 3px;
+  margin: 0.45rem auto 0;
+  width: 2.75rem;
+}
+
+.app-fav-btn {
+  color: var(--app-accent);
+  line-height: 1;
+  padding: 0.25rem;
+  position: absolute;
+  right: 0;
+  text-decoration: none;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.app-fav-btn:hover,
+.app-fav-btn:focus {
+  color: var(--app-secondary);
+}
+
+.app-fav-btn .fa-star {
+  font-size: 1.5rem;
+}
+
+#fav-icon {
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+#fav-icon.active {
+  color: var(--app-accent);
+  transform: scale(1.3);
+}
+
+.chart-layout {
+  align-items: flex-start;
+  display: flex;
+  gap: 1rem;
+}
+
+.chart-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chart-tool-btn {
+  align-items: center;
+  background-color: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-sm);
+  color: var(--app-text-muted);
+  display: inline-flex;
+  height: 34px;
+  justify-content: center;
+  padding: 0;
+  transition: background-color var(--app-transition), border-color var(--app-transition),
+    color var(--app-transition);
+  width: 34px;
+}
+
+.chart-tool-btn:hover {
+  background-color: var(--app-primary-soft);
+  border-color: var(--app-primary);
+  color: var(--app-primary-hover);
+}
+
+/* Selected chart type / interval: primary blue + secondary accent underline. */
+.chart-tool-btn.chart-btn-active,
+.chart-tool-btn.chart-btn-active:hover,
+.chart-tool-btn.chart-btn-active:focus,
+.chart-tool-btn.chart-btn-active:active {
+  background-color: var(--app-primary) !important;
+  border-color: var(--app-primary) !important;
+  box-shadow: inset 0 -3px 0 var(--app-accent);
+  color: var(--app-on-primary) !important;
+}
+
+.chart-toolbar .button-divider {
+  border: 0;
+  border-top: 1px solid var(--app-border);
+  margin: 0.2rem 0;
+  opacity: 1;
+  width: 100%;
+}
+
+.interval-button {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.chart-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 1rem;
+  position: relative;
+  text-align: left;
+}
+
+#stockChart {
+  height: 400px !important;
+  width: 100% !important;
+}
+
+.chart-loading-overlay {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.78);
+  border-radius: var(--app-radius-lg);
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  left: 0;
+  pointer-events: all;
+  position: absolute;
+  right: 0;
+  top: 0;
+  z-index: 10;
+}
+
+.chart-loading-spinner {
+  animation: chart-spin 1s linear infinite;
+  border: 4px solid var(--app-border);
+  border-radius: 50%;
+  border-top-color: var(--app-primary);
+  height: 50px;
+  width: 50px;
+}
+
+@keyframes chart-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==========================================================================
+   Responsive adjustments
+   ========================================================================== */
+
+@media (max-width: 1199.98px) {
+  .app-navbar .navbar-collapse {
+    background-color: var(--app-navbar-bg);
+    border: 1px solid var(--app-navbar-border);
+    border-radius: var(--app-radius-md);
+    margin-top: 0.6rem;
+    padding: 0.75rem;
+  }
+
+  .app-navbar .navbar-nav {
+    gap: 0.15rem;
+  }
+
+  .app-navbar .dropdown-menu {
+    box-shadow: none;
+    margin-top: 0.15rem;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .app-search {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .app-search-input {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .sticky-wrapper {
+    position: static;
+  }
+
+  .chart-layout {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .chart-toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .chart-toolbar .button-divider {
+    border-left: 1px solid var(--app-border);
+    border-top: 0;
+    height: 32px;
+    margin: 0 0.2rem;
+    width: 1px;
+  }
+
+  .chart-panel {
+    padding: 0.75rem;
+    width: 100%;
+  }
+
+  #stockChart {
+    height: 320px !important;
+  }
+
+  .app-auth-card .card-body {
+    padding: 1.5rem;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .app-navbar .navbar-brand span {
+    display: none;
+  }
+
+  .app-search-input {
+    width: 8.5rem;
+  }
+
+  .app-page-header {
+    align-items: flex-start;
+  }
+
+  .app-page-actions {
+    width: 100%;
+  }
+
+  .table > :not(caption) > * > * {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+}
+
+/* Respect users who prefer less motion. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

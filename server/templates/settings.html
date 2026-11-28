@@ -3,16 +3,17 @@
 {% block title %}Settings{% endblock %}
 
 {% block content %}
-<div class="card mx-auto" style="max-width: 36rem;">
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">Settings</h1>
+        <p class="app-page-subtitle">Choose how charts open and which LLM is used for market-data lookups.</p>
+    </div>
+</div>
+
+{% include "_flash.html" %}
+
+<div class="card app-form-card">
     <div class="card-body p-4">
-        <h1 class="h3 mb-4">Settings</h1>
-
-        {% with messages = get_flashed_messages(with_categories=true) %}
-            {% for category, message in messages %}
-                <div class="alert alert-{{ 'success' if category == 'success' else 'danger' }}" role="alert">{{ message }}</div>
-            {% endfor %}
-        {% endwith %}
-
         <form method="post" action="{{ url_for('user.settings') }}">
             <fieldset>
                 <legend class="fs-5 mb-3">Default chart provider</legend>
@@ -79,10 +80,14 @@
                     <label class="form-label" for="llm_api_key">LLM API key</label>
                     <input type="password" class="form-control" id="llm_api_key" name="llm_api_key"
                            placeholder="Leave blank to keep the current key" autocomplete="off">
+                    <div class="form-text">The key is never shown back; leave the field blank to keep the stored value.</div>
                 </div>
             </fieldset>
 
-            <button type="submit" class="btn btn-primary">Save settings</button>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-primary">Save settings</button>
+                <a href="{{ url_for('news.news') }}" class="btn btn-outline-secondary">Cancel</a>
+            </div>
         </form>
     </div>
 </div>

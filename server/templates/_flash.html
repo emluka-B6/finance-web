@@ -1,0 +1,17 @@
+{# Shared flash-message renderer. Categories map to the theme's alert tones. #}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="app-flash-stack" aria-live="polite">
+      {% for category, message in messages %}
+        {% set tone = 'success' if category == 'success'
+          else 'warning' if category == 'warning'
+          else 'info' if category in ['info', 'message']
+          else 'danger' %}
+        <div class="alert alert-{{ tone }}">
+          <span>{{ message }}</span>
+          <button type="button" class="btn-close ms-auto" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}

@@ -1,85 +1,96 @@
 {% extends "base.html" %}
 {% block title %}Stats{% endblock %}
+
 {% block content %}
-<div class="container mt-4">
-  <h2 class="text-center mb-4">Activity Analytics (Last 30 Days)</h2>
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">Activity analytics</h1>
+        <p class="app-page-subtitle">Hourly request volume for the last 30 days.</p>
+    </div>
+    <div class="app-page-actions">
+        <span class="app-pill app-pill-primary">Last 30 days</span>
+    </div>
+</div>
 
-  <!-- Bar Chart -->
-  <div class="card mb-4">
+{% include "_flash.html" %}
+
+<section class="card app-panel mb-4" aria-labelledby="activity-heading">
+    <div class="app-panel-header">
+        <div>
+            <h2 class="app-panel-title" id="activity-heading">Hourly activity</h2>
+            <p class="app-panel-subtitle">Authenticated requests per hour</p>
+        </div>
+        <span class="app-pill app-pill-secondary">Chart.js</span>
+    </div>
     <div class="card-body">
-      <canvas id="activityChart" height="100"></canvas>
-    </div>
-  </div>
-
-  <!-- Tables -->
-  <div class="row">
-    <div class="col-md-6">
-      <div class="card mb-4">
-        <div class="card-header bg-primary text-white">Top Routes Overall</div>
-        <div class="card-body p-0">
-          <table class="table table-striped mb-0 text-center align-middle">
-            <thead class="table-light">
-              <tr><th>Route</th><th>Views</th></tr>
-            </thead>
-            <tbody>
-              {% for route, count in top_routes_overall %}
-              <tr>
-                <td>{{ route }}</td>
-                <td>{{ count }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
+        <div class="app-stats-figure">
+            <canvas id="activityChart" height="100" role="img"
+                    aria-label="Bar chart of hourly activity over the last 30 days"></canvas>
         </div>
-      </div>
+    </div>
+</section>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <section class="app-table-card h-100" aria-labelledby="routes-all-heading">
+            <div class="app-panel-header">
+                <h2 class="app-panel-title" id="routes-all-heading">Top Routes Overall</h2>
+                <span class="app-pill app-pill-primary">All users</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-striped mb-0 text-center align-middle">
+                    <caption class="visually-hidden">Most viewed routes across all users</caption>
+                    <thead class="table-light">
+                        <tr><th scope="col">Route</th><th scope="col">Views</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for route, count in top_routes_overall %}
+                        <tr>
+                            <td>{{ route }}</td>
+                            <td>{{ count }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="2" class="app-empty-state">No activity recorded yet.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
     </div>
 
-    <div class="col-md-6">
-      <div class="card mb-4">
-        <div class="card-header bg-success text-white">Top Routes (You)</div>
-        <div class="card-body p-0">
-          <table class="table table-striped mb-0 text-center align-middle">
-            <thead class="table-light">
-              <tr><th>Route</th><th>Views</th></tr>
-            </thead>
-            <tbody>
-              {% for route, count in top_routes_user %}
-              <tr>
-                <td>{{ route }}</td>
-                <td>{{ count }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </div>
+    <div class="col-lg-6">
+        <section class="app-table-card h-100" aria-labelledby="routes-you-heading">
+            <div class="app-panel-header">
+                <h2 class="app-panel-title" id="routes-you-heading">Top Routes (You)</h2>
+                <span class="app-pill app-pill-secondary">Your account</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-striped mb-0 text-center align-middle">
+                    <caption class="visually-hidden">Your most viewed routes</caption>
+                    <thead class="table-light">
+                        <tr><th scope="col">Route</th><th scope="col">Views</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for route, count in top_routes_user %}
+                        <tr>
+                            <td>{{ route }}</td>
+                            <td>{{ count }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="2" class="app-empty-state">No activity recorded for your account yet.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
     </div>
-  </div>
 </div>
 
 <!-- Chart.js -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-{# Option1: with plugin Better Jinja #}
 <script>
     const hours = {{ hours | tojson }};
     const counts = {{ counts | tojson }};
-</script> 
-{# Option2:not recommended because of even possible XSS #}
-<!-- <script>
-    const hours = JSON.parse('{{ hours | tojson }}');
-    const counts = JSON.parse('{{ counts | tojson }}');
-</script> -->
-{# Option3: without Better Jinja plugin #}
-<!-- <script id="stats-data" type="application/json">
-  {{ {'hours': hours, 'counts': counts} | tojson }}
-</script> -->
+</script>
 <script src="{{ url_for('static', filename='js/stats.js') }}"></script>
-
-<style>
-.table th:first-child,
-.table td:first-child {
-  text-align: left;
-  padding-left: 1rem;
-}
-</style>
 {% endblock %}

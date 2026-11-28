@@ -3,31 +3,35 @@
 {% block title %}Add User{% endblock %}
 
 {% block content %}
-<h1>Add User</h1>
-
-<!-- Display flash messages -->
-<div>
-    {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-            <ul class="list-unstyled">
-                {% for category, message in messages %}
-                    <li class="alert alert-{{ 'success' if category == 'success' else 'danger' }}">{{ message }}</li>
-                {% endfor %}
-            </ul>
-        {% endif %}
-    {% endwith %}
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">Add user</h1>
+        <p class="app-page-subtitle">Create a new account for this dashboard.</p>
+    </div>
 </div>
 
-<!-- Form for adding a new user -->
-<form action="{{ url_for('user.add_user') }}" method="POST" class="mt-4">
-    <div class="mb-3">
-        <label for="name" class="form-label">Name:</label>
-        <input type="text" id="name" name="name" class="form-control" required>
+{% include "_flash.html" %}
+
+<div class="card app-form-card">
+    <div class="card-body p-4">
+        <form action="{{ url_for('user.add_user') }}" method="POST" class="needs-validation" novalidate>
+            <div class="mb-3">
+                <label for="name" class="form-label">Name</label>
+                <input type="text" id="name" name="name" class="form-control"
+                       autocomplete="name" placeholder="Jane Doe" required>
+                <div class="invalid-feedback">Enter the user's name.</div>
+            </div>
+            <div class="mb-4">
+                <label for="email" class="form-label">Email</label>
+                <input type="email" id="email" name="email" class="form-control"
+                       autocomplete="email" spellcheck="false" placeholder="jane@example.com" required>
+                <div class="invalid-feedback">Enter a valid email address.</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-primary">Add user</button>
+                <a href="{{ url_for('user.index') }}" class="btn btn-outline-secondary">Cancel</a>
+            </div>
+        </form>
     </div>
-    <div class="mb-3">
-        <label for="email" class="form-label">Email:</label>
-        <input type="text" id="email" name="email" class="form-control" required>
-    </div>
-    <button type="submit" class="btn btn-primary">Add User</button>
-</form>
+</div>
 {% endblock %}

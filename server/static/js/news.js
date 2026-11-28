@@ -14,7 +14,7 @@ async function updateFavorites() {
                 return;
             }
 
-            const changeClass = item.change >= 0 ? "text-success" : "text-danger";
+            const changeClass = item.change >= 0 ? "text-gain" : "text-loss";
             tr.querySelector(".favorite-price").textContent = item.price.toFixed(2);
 
             const changeCell = tr.querySelector(".favorite-change");

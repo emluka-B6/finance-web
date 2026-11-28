@@ -1,44 +1,55 @@
 {% extends "base.html" %}
 
-{% block title %}Stocks table{% endblock %}
+{% block title %}{{ table_title }}{% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-    <h1 class="text-center mb-4">{{ table_title }}</h1>
-    <p class="text-center text-muted">Data as of {{ data_date }}</p>
-    
-    <!-- Display stock data in a table -->
-    <table class="table table-striped">
-        <thead>
-            <tr>
-                <th>Company</th>
-                <th>Current Price</th>
-                <th>Change</th>
-                <th>Percent Change</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for ticker, details in stock_data.items() %}
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">{{ table_title }}</h1>
+        <p class="app-page-subtitle">Data as of {{ data_date }}</p>
+    </div>
+    <div class="app-page-actions">
+        <a class="btn btn-outline-secondary" href="{{ url_for('news.news2') }}">Open news</a>
+    </div>
+</div>
+
+{% include "_flash.html" %}
+
+<div class="app-table-card">
+    <div class="table-responsive">
+        <table class="table table-striped mb-0">
+            <caption class="visually-hidden">{{ table_title }} snapshot</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Company</th>
+                    <th scope="col" class="text-end">Current Price</th>
+                    <th scope="col" class="text-end">Change</th>
+                    <th scope="col" class="text-end">Percent Change</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ticker, details in stock_data.items() %}
                 <tr>
                     <td>{{ details.name }}</td>
-                    <td>{{ details.current_price | round(2) }} PLN</td>
-                    <td>
-                        {% if details.change >= 0 %}
-                            <span style="color: green;">{{ details.change | round(2) }} PLN</span>
-                        {% else %}
-                            <span style="color: red;">{{ details.change | round(2) }} PLN</span>
-                        {% endif %}
+                    <td class="text-end">{{ details.current_price | round(2) }} PLN</td>
+                    <td class="text-end">
+                        <span class="{{ 'text-gain' if details.change >= 0 else 'text-loss' }}">
+                            {{ details.change | round(2) }} PLN
+                        </span>
                     </td>
-                    <td>
-                        {% if details.percent_change >= 0 %}
-                            <span style="color: green;">{{ details.percent_change | round(2) }}%</span>
-                        {% else %}
-                            <span style="color: red;">{{ details.percent_change | round(2) }}%</span>
-                        {% endif %}
+                    <td class="text-end">
+                        <span class="{{ 'text-gain' if details.percent_change >= 0 else 'text-loss' }}">
+                            {{ details.percent_change | round(2) }}%
+                        </span>
                     </td>
                 </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+                {% else %}
+                <tr>
+                    <td colspan="4" class="app-empty-state">No market data is available right now.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 </div>
 {% endblock %}
