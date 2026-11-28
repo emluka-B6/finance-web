@@ -187,10 +187,21 @@ function initLightweightChart() {
   document.getElementById("btn-line").addEventListener("click", () => switchChartType("line"));
   document.getElementById("btn-candlestick").addEventListener("click", () => switchChartType("candlestick"));
   document.getElementById("btn-ohlc").addEventListener("click", () => switchChartType("ohlc"));
-  document.getElementById("btn-reset-zoom").addEventListener("click", () => {
-    chart.timeScale().fitContent();
+  function zoomTimeScale(factor) {
+    const timeScale = chart.timeScale();
+    const range = timeScale.getVisibleLogicalRange();
+    if (!range) return;
+
+    const span = range.to - range.from;
+    const nextSpan = Math.max(2, span * factor);
+    if (factor < 1 && nextSpan >= span) return;
+    const center = (range.from + range.to) / 2;
+    timeScale.setVisibleLogicalRange({ from: center - nextSpan / 2, to: center + nextSpan / 2 });
     requestAnimationFrame(autoFitPriceScale);
-  });
+  }
+
+  document.getElementById("btn-zoom-in").addEventListener("click", () => zoomTimeScale(0.8));
+  document.getElementById("btn-zoom-out").addEventListener("click", () => zoomTimeScale(1.25));
 
   let initialVisibleRangeIgnored = true;
   chart.timeScale().subscribeVisibleTimeRangeChange(() => {

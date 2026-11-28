@@ -181,7 +181,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-line").addEventListener("click", () => switchChartType("line"));
   document.getElementById("btn-candlestick").addEventListener("click", () => switchChartType("candlestick"));
   document.getElementById("btn-ohlc").addEventListener("click", () => switchChartType("ohlc"));
-  document.getElementById("btn-reset-zoom").addEventListener("click", () => stockChart.resetZoom());
+  document.getElementById("btn-zoom-in").addEventListener("click", () => stockChart.zoom(1.2));
+  document.getElementById("btn-zoom-out").addEventListener("click", () => stockChart.zoom(0.8));
 
   function getViewportRange() {
     const scale = stockChart.scales.x;
