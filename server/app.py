@@ -12,7 +12,7 @@ from misc.extensions import db
 from .favs import fav_bp
 from .news import dashboard_bp
 from .chart import chart_bp
-from .table import table_bp, get_company_short_name
+from .table import table_bp, get_company_name
 from .session import stats_bp, log_activity, clean_old_logs
 from .user import user_bp, login_manager
 from .wig20 import get_wig20_tickers, start_wig20_scheduler
@@ -51,12 +51,12 @@ def create_app(config=None):
         # Expose the current WIG20 constituents to all templates (e.g. the
         # Poland dropdown menu in base.html). The ticker list is cached on
         # disk and refreshed at most once a day; each entry also carries a
-        # human-friendly short name resolved from Yahoo Finance.
+        # full company name, matching the chart title.
         tickers = get_wig20_tickers()
         print(f"[inject_wig20_tickers] WIG20 tickers: {tickers}")
         return {
             "wig20_tickers": [
-                {"symbol": t, "name": get_company_short_name(t)} for t in tickers
+                {"symbol": t, "name": get_company_name(t)} for t in tickers
             ]
         }
 
