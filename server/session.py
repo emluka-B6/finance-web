@@ -2,11 +2,16 @@ from datetime import datetime, timedelta
 from collections import Counter
 
 import pytz
-from flask import Blueprint, render_template
+from pathlib import Path
+from secrets import token_hex
+
+from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
 
 from misc.extensions import db  # your global SQLAlchemy instance
+from . import wig20
+from .diagnostics import diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
 
 
 class ActivityLog(db.Model):
@@ -51,6 +56,57 @@ def clean_old_logs(days):
 #or two tables one overall and one for current user
 
 stats_bp = Blueprint("stats", __name__)
+
+
+@stats_bp.route('/ai-diagnostics', methods=['GET', 'POST'])
+@login_required
+def ai_diagnostics():
+    if not current_user.is_admin():
+        abort(403)
+    token = session.setdefault('diagnostics_csrf', token_hex(32))
+    path = Path(wig20.DIAGNOSTICS_LOG_FILE)
+    is_review = request.method == 'POST'
+    if is_review and request.form.get('csrf_token') != token:
+        abort(403)
+
+    try:
+        with diagnostics_lock(path):
+            records = read_records(path)
+            entries = {record_key(i, record): (i, record) for i, record in enumerate(records)}
+            if is_review:
+                key = request.form.get('entry')
+                action = request.form.get('action')
+                if action not in ('validate', 'remove'):
+                    abort(400)
+                if key not in entries:
+                    flash('This execution changed. Select it again to review it.', 'warning')
+                    return redirect(url_for('stats.ai_diagnostics'), code=303)
+                index, record = entries[key]
+                if action == 'validate':
+                    if execution_status(record)[0] != 'Unrevised':
+                        abort(409)
+                    record['validated'] = True
+                    key = record_key(index, record)
+                else:
+                    records.pop(index)
+                    if records:
+                        neighbor = max(index - 1, 0)
+                        key = record_key(neighbor, records[neighbor])
+                    else:
+                        key = None
+                write_records(path, records)
+                flash('Execution validated.' if action == 'validate' else 'Execution removed.', 'success')
+                return redirect(url_for('stats.ai_diagnostics', entry=key), code=303)
+    except (OSError, ValueError):
+        return render_template('ai_diagnostics.html', log_error=True), 503
+
+    selected = request.args.get('entry')
+    if selected not in entries:
+        selected = next(reversed(entries), None)
+    record = entries[selected][1] if selected else None
+    return render_template('ai_diagnostics.html', entries=reversed(list(entries.items())),
+                           selected=selected, record=record, hosts=search_hosts(record or {}),
+                           csrf_token=token, execution_status=execution_status)
 
 def get_hours_map(cutoff):
     # Group by HOUR of the day (0–23)

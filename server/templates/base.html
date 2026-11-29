@@ -186,6 +186,12 @@
                                     Activity
                                 </a>
                             </li>
+                            {% if current_user.is_authenticated and current_user.is_admin() %}
+                            <li>
+                                <a class="dropdown-item {% if request.endpoint == 'stats.ai_diagnostics' %}active{% endif %}"
+                                   href="{{ url_for('stats.ai_diagnostics') }}">AI Diagnostics</a>
+                            </li>
+                            {% endif %}
                         </ul>
                     </li>
                 </ul>

@@ -25,6 +25,9 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
+
+from .diagnostics import diagnostics_lock
 
 from .llm import (
     get_llm_api_key,
@@ -103,6 +106,7 @@ class Wig20Diagnostics:
         self.model = model
         self.requested_at = datetime.now()  # when this lookup started
         self.source = None           # "web_search" when attempted
+        self.answer = None
         self.visited_urls = []       # filtered/deduped search sources (see below)
         self.cited_urls = []         # URLs actually cited in the final answer
         self.json_ok = None          # None (no LLM call) / True / False
@@ -125,6 +129,7 @@ class Wig20Diagnostics:
             "requested_at": self.requested_at.isoformat(timespec="seconds"),
             "model": self.model,
             "source": self.source,
+            "answer": self.answer,
             "visited_urls": list(self.visited_urls),
             "cited_urls": list(self.cited_urls),
             "json_ok": self.json_ok,
@@ -176,12 +181,11 @@ def _log_diagnostics(diag):
     """Append one diagnostics record as pretty-printed JSON to the log file.
 
     Each record is written with indentation and newlines for human readability,
-    separated from the next by a blank line. The file is append-only and is
-    intended for manual inspection and later statistics.
+    separated from the next by a blank line.
     """
     try:
-        os.makedirs(os.path.dirname(DIAGNOSTICS_LOG_FILE) or ".", exist_ok=True)
-        with open(DIAGNOSTICS_LOG_FILE, "a") as f:
+        path = Path(DIAGNOSTICS_LOG_FILE)
+        with diagnostics_lock(path), path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(diag.to_dict(), indent=2) + "\n\n")
     except OSError as e:
         print(f"[wig20] could not write diagnostics log: {e}")
@@ -346,6 +350,7 @@ def query_wig20_via_llm(diag):
     diag.source = "web_search"
     try:
         content, cited, searched = _query_with_web_search(_PROMPT)
+        diag.answer = content
         if not any(entry.get("url") for entry in (*cited, *searched)):
             raise RuntimeError("web search returned no sources")
         diag.cited_urls = [e["url"] for e in cited]

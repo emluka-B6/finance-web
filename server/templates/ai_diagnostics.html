@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}AI Diagnostics{% endblock %}
+
+{% block content %}
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">AI Diagnostics</h1>
+        <p class="app-page-subtitle">Review model answers and web sources from WIG 20 searches.</p>
+    </div>
+</div>
+<div id="diagnostics-workspace">
+{% if log_error %}
+<p class="alert alert-danger" role="alert">The diagnostics log could not be read or updated. No review was saved.</p>
+{% else %}
+<div class="row g-3 align-items-start">
+    <section class="col-12 col-xl-7" aria-labelledby="executions-heading">
+        <div class="card app-panel">
+            <div class="app-panel-header"><h2 class="app-panel-title" id="executions-heading">Executions</h2></div>
+            {% if selected %}
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead><tr><th scope="col">Execution</th><th scope="col">Model</th><th scope="col">Requested at</th><th scope="col">Status</th></tr></thead>
+                    <tbody>
+                        {% for key, (_, item) in entries %}
+                        {% set status, reason = execution_status(item) %}
+                        <tr class="position-relative{% if key == selected %} table-active{% endif %}">
+                            <th scope="row">
+                                <a class="stretched-link" data-diagnostics-entry href="{{ url_for('stats.ai_diagnostics', entry=key) }}"
+                                   {% if key == selected %}aria-current="true"{% endif %}
+                                   title="Search the web for the current WIG 20 constituents and return their ticker symbols.">WIG 20 search</a>
+                            </th>
+                            <td>{{ item.model or 'Unknown' }}</td>
+                            <td>{% if item.requested_at %}<time datetime="{{ item.requested_at }}">{{ item.requested_at | replace('T', ' ') }}</time>{% else %}Not recorded{% endif %}</td>
+                            <td>{{ status }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="card-body">No AI executions have been logged yet.</div>
+            {% endif %}
+        </div>
+    </section>
+    <section class="col-12 col-xl-5 app-diagnostics-details" id="execution-details" aria-labelledby="details-heading" tabindex="-1">
+        <div class="card app-panel">
+            <div class="app-panel-header"><h2 class="app-panel-title" id="details-heading">Execution details</h2></div>
+            <div class="card-body">
+                {% include "_flash.html" %}
+                {% if record is not none %}
+                {% set status, reason = execution_status(record) %}
+                <p><strong>{{ status }}</strong> — {{ reason }}</p>
+                <h3 class="h6">Answer</h3>
+                {% if status != 'Invalid' %}
+                <pre class="text-wrap text-break">{{ record.answer }}</pre>
+                {% else %}
+                <p class="text-body-secondary">No answer was recorded for this execution.</p>
+                {% endif %}
+                <h3 class="h6">Web search hosts</h3>
+                {% if hosts %}
+                <ul class="d-flex flex-wrap gap-2 list-unstyled">
+                    {% for host in hosts %}<li class="app-pill app-pill-secondary text-break text-wrap">{{ host }}</li>{% endfor %}
+                </ul>
+                {% else %}<p class="text-body-secondary">No web search hosts were recorded.</p>{% endif %}
+                <form method="post" action="{{ url_for('stats.ai_diagnostics') }}" class="d-flex flex-wrap align-items-center gap-2">
+                    <input type="hidden" name="entry" value="{{ selected }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    {% if status == 'Unrevised' %}<button class="btn btn-primary" name="action" value="validate">Validate</button>{% endif %}
+                    <details>
+                        <summary class="text-danger">Remove entry</summary>
+                        <p class="mt-2 mb-2">This permanently removes the execution from the log.</p>
+                        <button class="btn btn-danger" name="action" value="remove">Confirm removal</button>
+                    </details>
+                </form>
+                {% else %}<p class="mb-0 text-body-secondary">Details will appear here when an execution is available.</p>{% endif %}
+            </div>
+        </div>
+    </section>
+</div>
+{% endif %}
+</div>
+<div class="d-xl-none app-diagnostics-shortcut">
+    <a class="btn btn-primary" href="#execution-details">View execution details</a>
+</div>
+<div id="diagnostics-feedback" class="visually-hidden" role="status"></div>
+<script src="{{ url_for('static', filename='js/ai-diagnostics.js') }}" defer></script>
+{% endblock %}

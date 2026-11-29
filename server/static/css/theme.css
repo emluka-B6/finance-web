@@ -1198,6 +1198,29 @@ legend {
   max-width: 100%;
 }
 
+.app-diagnostics-details {
+  scroll-margin-top: calc(var(--app-navbar-height) + 1rem);
+}
+
+@media (min-width: 1200px) {
+  .app-diagnostics-details {
+    position: sticky;
+    top: calc(var(--app-navbar-height) + 1rem);
+  }
+
+  .app-diagnostics-details .card-body {
+    max-height: calc(100vh - var(--app-navbar-height) - 6rem);
+    overflow-y: auto;
+  }
+}
+
+.app-diagnostics-shortcut {
+  position: sticky;
+  bottom: 1rem;
+  z-index: 2;
+  text-align: end;
+}
+
 /* ==========================================================================
    Chart view
    ========================================================================== */
