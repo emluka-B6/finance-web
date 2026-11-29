@@ -81,6 +81,38 @@ def test_settings_save_llm_api_key(client, monkeypatch):
     assert llm.get_llm_api_key() == "sk-test-123"
 
 
+def test_settings_restored_at_app_startup(client, monkeypatch, tmp_path):
+    from server.app import create_app
+
+    for module, names in (
+        (llm, ('_selected_provider', '_selected_model', '_selected_api_key', 'LLM_API_KEY')),
+        (llm_web, ('_selected_web_provider', '_selected_max_searches')),
+    ):
+        for name in names:
+            monkeypatch.setattr(module, name, None)
+
+    path = tmp_path / 'preferences.json'
+    client.application.config['LLM_PREFERENCES_PATH'] = path
+    _register_and_login(client)
+    response = client.post('/settings', data={
+        'chart_provider': 'chartjs', 'llm_provider': 'deepseek',
+        'llm_model': 'deepseek-v4-pro', 'llm_web_provider': 'tavily',
+        'llm_max_searches': '3', 'llm_api_key': 'test-key',
+    })
+    assert response.status_code == 302
+    assert path.stat().st_mode & 0o777 == 0o600
+
+    llm._selected_provider = llm._selected_model = llm._selected_api_key = None
+    llm_web._selected_web_provider = llm_web._selected_max_searches = None
+    create_app(client.application.config)
+
+    assert llm.get_llm_provider() == 'deepseek'
+    assert llm.get_llm_model() == 'deepseek-v4-pro'
+    assert llm.get_llm_api_key() == 'test-key'
+    assert llm_web.get_llm_web_provider() == 'tavily'
+    assert llm_web.get_llm_max_searches() == 3
+
+
 def test_settings_blank_api_key_keeps_env_default(client, monkeypatch):
     monkeypatch.setattr(llm, "_selected_api_key", None)
     _register_and_login(client)

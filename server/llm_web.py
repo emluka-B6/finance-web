@@ -154,7 +154,7 @@ def set_llm_max_searches(max_searches):
     _selected_max_searches = _coerce_max_searches(max_searches)
 
 
-def set_web_settings(provider, web_provider=None, max_searches=None):
+def set_web_settings(provider, web_provider=None, max_searches=None, *, before_apply=None):
     """Validate and store the web-search settings submitted by the Settings page.
 
     ``provider`` is the LLM provider the form selected, because the web-provider
@@ -175,6 +175,8 @@ def set_web_settings(provider, web_provider=None, max_searches=None):
     else:
         max_searches = _coerce_max_searches(max_searches)
 
+    if before_apply is not None:
+        before_apply(web_provider, max_searches)
     _selected_web_provider = web_provider
     _selected_max_searches = max_searches
     return web_provider, max_searches

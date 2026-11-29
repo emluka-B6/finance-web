@@ -1,4 +1,6 @@
-from flask import Blueprint
+from flask import Blueprint, current_app
+from . import llm
+from .llm_preferences import save_preferences
 from flask import request, render_template, redirect, url_for, flash, session
 from email_validator import validate_email, EmailNotValidError
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
@@ -156,6 +158,7 @@ def settings():
 
         llm_provider = request.form.get('llm_provider')
         llm_model = request.form.get('llm_model')
+        llm_api_key = request.form.get('llm_api_key', '').strip() or llm.get_llm_api_key_override()
         try:
             # Provider, model, web-search provider and search budget are
             # validated and stored as one unit, so a rejected combination (for
@@ -166,14 +169,20 @@ def settings():
                 llm_model,
                 web_provider=request.form.get('llm_web_provider') or None,
                 max_searches=request.form.get('llm_max_searches') or None,
+                before_apply=lambda web, budget: save_preferences(
+                    llm_provider, llm_model, web, budget, llm_api_key,
+                ),
             )
         except ValueError as e:
             flash(str(e), 'error')
             return redirect(url_for('user.settings'))
 
-        llm_api_key = request.form.get('llm_api_key', '')
-        if llm_api_key.strip():
-            set_llm_api_key(llm_api_key)
+        except OSError:
+            current_app.logger.warning('Could not save AI preferences.')
+            flash('Could not save AI preferences to disk.', 'error')
+            return redirect(url_for('user.settings'))
+
+        set_llm_api_key(llm_api_key)
 
         current_user.chart_provider = chart_provider
         db.session.commit()

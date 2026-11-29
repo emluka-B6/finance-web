@@ -68,6 +68,14 @@ The development server listens at <http://127.0.0.1:5000>. On first launch, the 
 
 ## Updating an existing installation
 
+AI preferences saved at `/settings` are shared by all users and restored at
+startup from `llm_preferences.json` in Flask's instance directory. No database
+migration is needed for these preferences. An API key entered in the form is
+stored in plaintext in this owner-only file; keep it out of source control and
+protect any backups. If you use a key from `.env`, leave the form field blank
+to avoid copying that key into the preferences file. A blank field also keeps
+any key previously entered through the form.
+
 Pulling new application code does **not** apply database migrations automatically. Before starting a version that includes a new migration, stop the application and back up the database. For the default SQLite configuration, the database file is `server/instance/sqlite_alchemy.db`:
 
 ```bash

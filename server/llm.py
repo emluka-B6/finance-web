@@ -156,7 +156,7 @@ def get_configured_api_key(provider):
         return None
     return os.environ.get(entry["api_key_env"])
 
-def set_llm_settings(provider, model, web_provider=None, max_searches=None):
+def set_llm_settings(provider, model, web_provider=None, max_searches=None, *, before_apply=None):
     """Override the LLM defaults selected in the Settings page.
 
     The Settings form submits the provider/model together with the web-search
@@ -181,10 +181,9 @@ def set_llm_settings(provider, model, web_provider=None, max_searches=None):
 
     # Validates both web-search values before storing either, so a rejected
     # pair/budget leaves the web settings untouched as well.
-    set_web_settings(provider, web_provider, max_searches)
+    set_web_settings(provider, web_provider, max_searches, before_apply=before_apply)
 
-    LLM_API_KEY = get_configured_api_key(provider)
-    print(f"LLM_API_KEY set to: {LLM_API_KEY}")
+    LLM_API_KEY = get_configured_api_key(provider) or os.environ.get("LLM_API_KEY")
     _selected_provider = provider
     _selected_model = model
 
@@ -192,6 +191,10 @@ def set_llm_settings(provider, model, web_provider=None, max_searches=None):
 def get_llm_api_key():
     """Return the API key (runtime override, or the environment default)."""
     return _selected_api_key or LLM_API_KEY
+
+
+def get_llm_api_key_override():
+    return _selected_api_key
 
 
 def set_llm_api_key(api_key):

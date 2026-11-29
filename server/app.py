@@ -15,6 +15,7 @@ from .chart import chart_bp
 from .table import table_bp, get_company_name
 from .session import stats_bp, log_activity, clean_old_logs
 from .user import user_bp, login_manager
+from .llm_preferences import load_preferences
 from .wig20 import get_wig20_tickers, start_wig20_scheduler
 
 # FLASK_ENV=production REDIS_URL=redis://localhost:6379/0 python app.py
@@ -29,6 +30,8 @@ def create_app(config=None):
     # Test config override
     if config:
         app.config.update(config)
+
+    load_preferences(app)
 
     # Init extensions
     db.init_app(app)
