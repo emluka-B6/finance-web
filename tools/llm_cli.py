@@ -128,9 +128,10 @@ def run_cli(spec: LlmCliSpec, args: argparse.Namespace) -> None:
     prompt = args.prompt
     web_provider_name = args.web_provider
 
-    tool_call.require_external_provider(
-        web_provider_name, spec.tool_call_blocked, spec.tool_call_hint
-    )
+    if args.tool_call:
+        tool_call.require_external_provider(
+            web_provider_name, spec.tool_call_blocked, spec.tool_call_hint
+        )
 
     if not args.tool_call and web_provider_name in spec.native_providers:
         if spec.native_handler is None:

@@ -29,7 +29,6 @@ from datetime import datetime, timedelta
 from .llm import (
     get_llm_api_key,
     get_llm_model,
-    _query_chat,
     _query_with_web_search,
 )
 from .llm_web import LLM_USE_WEB_SEARCH
@@ -103,7 +102,7 @@ class Wig20Diagnostics:
     def __init__(self, model):
         self.model = model
         self.requested_at = datetime.now()  # when this lookup started
-        self.source = None           # "web_search" | "chat"
+        self.source = None           # "web_search" when attempted
         self.visited_urls = []       # filtered/deduped search sources (see below)
         self.cited_urls = []         # URLs actually cited in the final answer
         self.json_ok = None          # None (no LLM call) / True / False
@@ -339,35 +338,23 @@ def query_wig20_via_llm(diag):
         diag.add_error("No LLM API key configured")
         raise RuntimeError("No LLM API key configured (set LLM_API_KEY).")
 
-    content = None
-    # Explicit flag that decides whether the plain chat-completions result
-    # should override (replace) the web-search result. It is True whenever web
-    # search did not produce usable content - i.e. it was disabled, raised, or
-    # returned an empty string. Using a boolean (rather than the ``content is
-    # None`` sentinel) also covers the case where web search "succeeds" but
-    # yields an empty body, which would otherwise skip the fallback and fail
-    # later in ``_parse_tickers``.
-    web_search_ok = False
-    if LLM_USE_WEB_SEARCH:
-        try:
-            content, cited, searched = _query_with_web_search(_PROMPT)
-            diag.cited_urls = [e["url"] for e in cited]
-            diag.visited_urls = [
-                e["url"] for e in _filter_noise(_dedupe_by_hostname(searched), _URL_DENYLIST)
-            ]
-            diag.source = "web_search"
-            web_search_ok = bool(content and content.strip())
-        except Exception as e:
-            diag.add_warning(f"web search failed ({e}); falling back to plain LLM")
+    if not LLM_USE_WEB_SEARCH:
+        message = "WIG20 refresh requires web search (set LLM_USE_WEB_SEARCH=1)."
+        diag.add_error(message)
+        raise RuntimeError(message)
 
-    if not web_search_ok:
-        try:
-            print("[wig20] falling back to plain LLM chat-completions (no web search)")
-            content = _query_chat(_PROMPT)
-            diag.source = "chat"
-        except Exception as e:
-            diag.add_error(f"LLM request failed: {e}")
-            raise
+    diag.source = "web_search"
+    try:
+        content, cited, searched = _query_with_web_search(_PROMPT)
+        if not any(entry.get("url") for entry in (*cited, *searched)):
+            raise RuntimeError("web search returned no sources")
+        diag.cited_urls = [e["url"] for e in cited]
+        diag.visited_urls = [
+            e["url"] for e in _filter_noise(_dedupe_by_hostname(searched), _URL_DENYLIST)
+        ]
+    except Exception as e:
+        diag.add_error(f"web search failed: {e}")
+        raise
 
     try:
         tickers = _parse_tickers(content)
@@ -433,6 +420,10 @@ def refresh_wig20_tickers():
         raise
 
     normalized = _analyze_raw_tickers(raw, diag)
+    if not normalized:
+        _log_diagnostics(diag)
+        print(diag.summarize())
+        raise ValueError("no valid WIG20 tickers returned")
 
     # Report any change vs. the currently served list (cache, or the hardcoded
     # fallback on first run) so additions/removals are visible in the logs.
@@ -454,8 +445,6 @@ def refresh_wig20_tickers():
     _log_diagnostics(diag)
     print(diag.summarize())
 
-    if not normalized:
-        raise ValueError("no valid WIG20 tickers returned")
     return normalized
 
 

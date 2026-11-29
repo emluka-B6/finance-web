@@ -131,17 +131,45 @@ def test_query_with_web_search_delegates_and_parses(monkeypatch):
     assert captured["include"] == ["web_search_call.action.sources"]
 
 
-def test_query_with_web_search_rejects_non_openai(monkeypatch):
-    monkeypatch.setattr(llm, "_selected_provider", "zai")
-    monkeypatch.setattr(llm_web, "_selected_web_provider", None)
+def test_query_with_web_search_rejects_deepseek_native(monkeypatch):
+    monkeypatch.setattr(llm, "_selected_provider", "deepseek")
+    monkeypatch.setattr(llm_web, "_selected_web_provider", "native")
 
     def fail(*args, **kwargs):  # pragma: no cover - must not be called
         raise AssertionError("must not call the API for a non-OpenAI endpoint")
 
     monkeypatch.setattr(llm.llm_responses, "responses_completions", fail)
 
-    with pytest.raises(RuntimeError, match="only supported with the OpenAI endpoint"):
+    with pytest.raises(RuntimeError, match="not supported by 'deepseek'"):
         llm._query_with_web_search("WIG20?")
+
+
+def test_query_with_web_search_uses_zai_native_tool(monkeypatch):
+    monkeypatch.setattr(llm, "_selected_provider", "zai")
+    monkeypatch.setattr(llm, "_selected_model", "glm-5")
+    monkeypatch.setattr(llm, "get_llm_api_key", lambda: "server-test-key")
+    monkeypatch.setattr(llm_web, "_selected_web_provider", "native")
+
+    def fake_chat(url, key, model, messages, **kwargs):
+        assert url == "https://api.z.ai/api/paas/v4/chat/completions"
+        assert key == "server-test-key"
+        assert model == "glm-5"
+        assert messages == [{"role": "user", "content": "WIG20?"}]
+        assert kwargs["tools"] == [{"type": "web_search", "web_search": {
+            "search_engine": "search_pro_jina", "search_query": "WIG20?",
+            "enable": True, "search_result": True,
+        }}]
+        return {
+            "choices": [{"message": {"content": '["PKO.WA"]'}}],
+            "web_search": [{"link": "https://www.gpw.pl/list", "title": "GPW"}],
+        }
+
+    monkeypatch.setattr(llm.llm_chat, "chat_completions", fake_chat)
+
+    assert llm._query_with_web_search("WIG20?") == (
+        '["PKO.WA"]', [],
+        [{"url": "https://www.gpw.pl/list", "title": "GPW", "hostname": "gpw.pl"}],
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -204,15 +232,11 @@ def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
     assert seen["max_searches"] == 4
 
 
-def test_validate_web_provider_rejects_native_for_non_openai_provider():
-    # The native tool is OpenAI's own; DeepSeek has no such surface.
+def test_validate_web_provider_requires_native_support():
     with pytest.raises(ValueError, match="cannot be used with the 'deepseek'"):
         llm_web.validate_web_provider("deepseek", "native")
-    with pytest.raises(ValueError, match="cannot be used with the 'zai'"):
-        llm_web.validate_web_provider("zai", "native")
-
-    # OpenAI itself can use it, and the external providers work with anyone.
     llm_web.validate_web_provider("openai", "native")
+    llm_web.validate_web_provider("zai", "native")
     llm_web.validate_web_provider("deepseek", "tavily")
     llm_web.validate_web_provider("zai", "glm")
 

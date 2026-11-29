@@ -11,12 +11,9 @@ Configuration is driven by environment variables (used as defaults) and can be
 overridden at runtime from the Settings page (in-memory, per-process):
 
     LLM_USE_WEB_SEARCH  "1"/"true" to use web search for the WIG20 lookup.
-                  Defaults to enabled; when disabled the lookup goes straight
-                  to the plain chat call.
+                  Defaults to enabled; when disabled the refresh fails.
     LLM_WEB_PROVIDER  Web-search provider, also selectable on the Settings page:
-                  - native: OpenAI's own Responses API web-search tool; only
-                    valid with the ``openai`` provider (DeepSeek and Z.ai have
-                    no native tool), and rejected for the others.
+                  - native: built-in web search for OpenAI and Z.ai.
                   - tavily / parallel / glm: an external provider (from
                     ``tools``) the model calls itself through the shared
                     tool-call driver, using the provider's SDK.
@@ -37,12 +34,12 @@ from tools import web_search as _tools_web_search
 
 LLM_USE_WEB_SEARCH = os.environ.get("LLM_USE_WEB_SEARCH", "1").lower() in ("1", "true", "yes")
 
-# Web-search providers offered in the Settings page. "native" is OpenAI's own
-# Responses API web-search tool (see ``llm._query_with_native_web_search``); the
+# Web-search providers offered in the Settings page. "native" uses the selected
+# model provider's built-in web search; the
 # rest are the external providers registered in ``tools/web_search.py``, whose
 # results the model fetches itself through the shared tool-call driver.
 LLM_WEB_PROVIDERS = {
-    "native": {"label": "OpenAI (built-in web search)"},
+    "native": {"label": "(built-in web search)"},
     **{
         provider.name: {"label": provider.label or provider.name}
         for provider in _tools_web_search.PROVIDERS.values()
@@ -54,10 +51,7 @@ LLM_WEB_PROVIDERS = {
 _ENV_WEB_PROVIDER = os.environ.get("LLM_WEB_PROVIDER", "native")
 _selected_web_provider = None
 
-# The only LLM provider offering a native (built-in) web-search tool; the
-# external providers work with any of them.
 NATIVE_WEB_PROVIDER = "native"
-NATIVE_WEB_PROVIDER_LLM = "openai"
 
 # Model-driven search budget (the tools' ``--max-searches``): how many times the
 # model may call the provider before it must answer. The limit bounds the
@@ -82,7 +76,7 @@ def get_llm_web_provider():
 def validate_web_provider(provider, web_provider):
     """Raise ``ValueError`` unless ``web_provider`` can back ``provider``.
 
-    ``native`` is OpenAI's own Responses API web-search tool, so it only exists
+    ``native`` uses built-in web search, so it only exists
     on LLM providers whose registry entry declares ``native_web_search`` (the
     server's ``llm.LLM_PROVIDERS``); the others must search through an external
     provider instead. The external providers (``tavily``/``parallel``/``glm``,
@@ -92,8 +86,8 @@ def validate_web_provider(provider, web_provider):
         raise ValueError(f"Unknown web search provider: {web_provider!r}")
     if web_provider == NATIVE_WEB_PROVIDER and not _llm_supports_native(provider):
         raise ValueError(
-            f"The {NATIVE_WEB_PROVIDER!r} web search provider is OpenAI's "
-            f"built-in tool and cannot be used with the {provider!r} LLM "
+            f"The {NATIVE_WEB_PROVIDER!r} web search option "
+            f"cannot be used with the {provider!r} LLM "
             "provider; choose an external provider (tavily, parallel or glm)."
         )
 

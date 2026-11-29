@@ -1,10 +1,43 @@
 import json
 import time
+from unittest.mock import Mock
 
 import pytest
 
 import server.wig20 as wig20
 import server.llm as llm
+
+
+@pytest.mark.parametrize("enabled, result, error, match", [
+    (False, None, None, "requires web search"),
+    (True, None, RuntimeError("search unavailable"), "search unavailable"),
+    (True, ('["PKO.WA"]', [], []), None, "no sources"),
+    (True, (" ", [], [{"url": "https://www.gpw.pl"}]), None, "empty response"),
+    (True, ('["???"]', [], [{"url": "https://www.gpw.pl"}]), None, "no valid"),
+])
+def test_failed_refresh_keeps_cache_without_plain_chat(
+    tmp_path, monkeypatch, enabled, result, error, match
+):
+    cache = tmp_path / "cache.json"
+    previous = '{"tickers": ["PKN.WA"], "updated_at": 123}'
+    cache.write_text(previous)
+    monkeypatch.setattr(wig20, "WIG20_CACHE_FILE", str(cache))
+    monkeypatch.setattr(wig20, "DIAGNOSTICS_LOG_FILE", str(tmp_path / "diagnostics.jsonl"))
+    monkeypatch.setattr(wig20, "get_llm_api_key", lambda: "test-key")
+    monkeypatch.setattr(wig20, "LLM_USE_WEB_SEARCH", enabled)
+    search = Mock(return_value=result, side_effect=error)
+    plain_chat = Mock(side_effect=AssertionError("unexpected plain chat"))
+    monkeypatch.setattr(wig20, "_query_with_web_search", search)
+    monkeypatch.setattr(wig20, "_query_chat", plain_chat, raising=False)
+    monkeypatch.setattr(llm, "_query_chat", plain_chat)
+
+    with pytest.raises((RuntimeError, ValueError), match=match):
+        wig20.refresh_wig20_tickers()
+
+    assert search.call_count == int(enabled)
+    plain_chat.assert_not_called()
+    assert cache.read_text() == previous
+    assert wig20.get_wig20_tickers() == ["PKN.WA"]
 
 
 def test_parse_tickers_plain():

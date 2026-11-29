@@ -95,7 +95,6 @@
 <script>
     const PROVIDERS = {{ llm_providers | tojson }};
     const NATIVE_WEB_PROVIDER = "native";
-    const NATIVE_WEB_PROVIDER_LLM = "openai";
 
     function populateModels(providerKey) {
         const select = document.getElementById('llm_model');
@@ -109,11 +108,10 @@
         });
     }
 
-    // Only OpenAI has a built-in web-search tool, so the native option is
-    // disabled (and deselected) for every other LLM provider.
+    // Use the same provider capability as the server's settings validation.
     function syncWebSearchProviders(providerKey) {
         const select = document.getElementById('llm_web_provider');
-        const nativeAllowed = providerKey === NATIVE_WEB_PROVIDER_LLM;
+        const nativeAllowed = PROVIDERS[providerKey].native_web_search;
         for (const option of select.options) {
             if (option.value === NATIVE_WEB_PROVIDER) {
                 option.disabled = !nativeAllowed;

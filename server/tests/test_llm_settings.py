@@ -227,8 +227,28 @@ def test_settings_reject_native_web_provider_for_deepseek(client, monkeypatch):
     }, follow_redirects=True)
 
     assert response.status_code == 200
-    assert b"built-in tool and cannot be used with the" in response.data
+    assert b"web search option cannot be used with the" in response.data
     # DeepSeek has no native tool, and the rejected submission changed nothing.
     assert llm.get_llm_provider() != "deepseek"
+    assert llm_web.get_llm_web_provider() == "native"
+
+
+def test_settings_accept_zai_native_web_search(client, monkeypatch):
+    monkeypatch.setattr(llm, "_selected_provider", "openai")
+    monkeypatch.setattr(llm, "_selected_model", None)
+    monkeypatch.setattr(llm_web, "_selected_web_provider", "tavily")
+    _register_and_login(client)
+
+    response = client.post("/settings", data={
+        "chart_provider": "chartjs",
+        "llm_provider": "zai",
+        "llm_model": "glm-5",
+        "llm_web_provider": "native",
+    }, follow_redirects=True)
+
+    assert response.status_code == 200
+    assert b"(built-in web search)" in response.data
+    assert llm.get_llm_provider() == "zai"
+    assert llm.get_llm_model() == "glm-5"
     assert llm_web.get_llm_web_provider() == "native"
 

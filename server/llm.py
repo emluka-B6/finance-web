@@ -5,7 +5,7 @@ Central place for LLM provider/model configuration and request helpers so any
 feature (not just the WIG20 constituents lookup) can talk to an LLM.
 
 Provider/model/API-key configuration and every request helper live here: the
-chat turns and the web-search query paths (OpenAI's native Responses API tool or
+chat turns and the web-search query paths (OpenAI or Z.ai built-in search, or
 an external provider the model drives itself). The HTTP requests are delegated
 to the shared helpers in ``tools`` so the server does not keep a second copy of
 that plumbing, and the web-search *settings* (which providers are offered, how
@@ -43,6 +43,8 @@ import os
 #   * tools/llm_providers.py    -- the LLM adapter the runner drives.
 from tools import (
     common,
+    glm,
+    glm_search,
     grounded_runner,
     llm_chat,
     llm_providers,
@@ -107,7 +109,7 @@ LLM_PROVIDERS = {
         "api_key_env": "ZAI_API_KEY",
         "sdk": ("zai", "ZaiClient", "zai-sdk"),
         "sdk_base_url": False,
-        "native_web_search": False,
+        "native_web_search": True,
     },
 }
 
@@ -357,6 +359,8 @@ class _RecordingBoundProvider(web_search.BoundProvider):
             openai_responses.source_entry({"url": result.url, "title": result.title})
             for result in response.results
         )
+        if not any(source.get("url") for source in self.sources):
+            raise RuntimeError("web search returned no sources")
         return response
 
 
@@ -400,7 +404,7 @@ def _query_with_web_search(prompt):
     """Web-search the prompt and return ``(content, cited, searched)``.
 
     Dispatches on the web provider chosen in the Settings page: ``native`` uses
-    OpenAI's own Responses API web-search tool (OpenAI endpoint only), while the
+    the selected LLM provider's built-in search, while the
     external providers (``tavily``/``parallel``/``glm``) are searched by the
     model itself through the shared tool-call driver.
     """
@@ -410,6 +414,34 @@ def _query_with_web_search(prompt):
 
 
 def _query_with_native_web_search(prompt):
+    provider = get_llm_provider()
+    if provider == "zai":
+        return _query_with_zai_native_web_search(prompt)
+    if provider != "openai":
+        raise RuntimeError(f"Native web search is not supported by {provider!r}.")
+    return _query_with_openai_native_web_search(prompt)
+
+
+def _query_with_zai_native_web_search(prompt):
+    """Use the GLM CLI's native tool with the server's selected model and key."""
+    data = llm_chat.chat_completions(
+        f"{get_llm_base_url().rstrip('/')}/chat/completions",
+        get_llm_api_key(),
+        get_llm_model(),
+        [{"role": "user", "content": prompt}],
+        tools=[glm._build_web_search_tool(prompt)],
+        name="Z.ai",
+        api_key_name="LLM_API_KEY",
+    )
+    searched = [
+        openai_responses.source_entry(source)
+        for source in glm_search._result_sources(glm_search.chat_search_results(data))
+        if source.get("url")
+    ]
+    return llm_chat.chat_content(data), [], searched
+
+
+def _query_with_openai_native_web_search(prompt):
     """OpenAI Responses API with the web search tool. Returns (content, cited, searched)."""
     if "openai.com" not in get_llm_base_url():
         raise RuntimeError("Web search is only supported with the OpenAI endpoint.")
