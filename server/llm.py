@@ -191,7 +191,6 @@ def set_llm_settings(provider, model, web_provider=None, max_searches=None):
 
 def get_llm_api_key():
     """Return the API key (runtime override, or the environment default)."""
-    print(f"Returning LLM_API_KEY: {LLM_API_KEY}")
     return _selected_api_key or LLM_API_KEY
 
 

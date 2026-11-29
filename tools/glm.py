@@ -121,7 +121,7 @@ def _api_key() -> str:
 
 
 def _model() -> str:
-    return common.environment_value("ZAI_MODEL", DEFAULT_ZAI_MODEL)
+    return llm_cli.resolve_model("ZAI_MODEL", DEFAULT_ZAI_MODEL)
 
 
 def _build_web_search_tool(query: str) -> dict:

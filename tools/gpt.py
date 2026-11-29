@@ -110,7 +110,7 @@ from tools import (
 OPENAI_BASE_URL = "https://api.openai.com/v1"
 OPENAI_RESPONSES_URL = f"{OPENAI_BASE_URL}/responses"
 OPENAI_CHAT_URL = f"{OPENAI_BASE_URL}/chat/completions"
-DEFAULT_OPENAI_MODEL = "gpt-5-mini"
+DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
 
 # Grounding sources selectable through ``--web-provider``: OpenAI's own
 # Responses API ``web_search`` tool (``native``), no search at all (``none``),
@@ -133,7 +133,7 @@ def _api_key() -> str:
 
 
 def _model() -> str:
-    return common.environment_value("OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
+    return llm_cli.resolve_model("OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
 
 
 # --------------------------------------------------------------------------- #

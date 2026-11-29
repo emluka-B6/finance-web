@@ -100,7 +100,7 @@ def _api_key() -> str:
 
 
 def _model() -> str:
-    return common.environment_value("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL)
+    return llm_cli.resolve_model("DEEPSEEK_MODEL", DEFAULT_DEEPSEEK_MODEL)
 
 
 # --------------------------------------------------------------------------- #

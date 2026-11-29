@@ -21,7 +21,9 @@ tool-call plumbing come from here.
 """
 
 import argparse
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 from . import common, grounded_runner, tool_call, web_search
@@ -30,6 +32,17 @@ from .llm_providers import LlmProvider
 #: ``--approach`` choices mapped to the transport key ``build_llm``/
 #: ``web_search.bind_provider`` expect.
 APPROACHES = {"requests-chat": "requests", "sdk-chat": "sdk"}
+
+
+_model_override: ContextVar[str | None] = ContextVar("model_override", default=None)
+
+
+def resolve_model(environment_key: str, default: str) -> str:
+    """Resolve the CLI override before the provider configuration."""
+    override = _model_override.get()
+    if override is not None:
+        return override
+    return common.environment_value(environment_key, default)
 
 
 @dataclass(frozen=True)
@@ -71,10 +84,20 @@ class LlmCliSpec:
 def parse_arguments(spec: LlmCliSpec) -> argparse.Namespace:
     """Build the shared parser from ``spec`` and parse ``sys.argv``."""
     parser = argparse.ArgumentParser(description=spec.description)
-    parser.add_argument(
+    prompt_options = parser.add_mutually_exclusive_group()
+    prompt_options.add_argument(
         "--prompt",
         default=common.DEFAULT_PROMPT,
         help="Question to answer (default: %(default)r)",
+    )
+    prompt_options.add_argument(
+        "--prompt-file",
+        type=Path,
+        help="Read the prompt from a UTF-8 file (relative to the working directory)",
+    )
+    parser.add_argument(
+        "--model",
+        help="Override the provider model for this invocation",
     )
     parser.add_argument(
         "--web-provider",
@@ -113,10 +136,26 @@ def parse_arguments(spec: LlmCliSpec) -> argparse.Namespace:
         "run before it must answer (default: %(default)s)",
     )
     web_search.add_search_option_arguments(parser)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.prompt_file is not None:
+        try:
+            with args.prompt_file.open(encoding="utf-8", newline="") as prompt_file:
+                args.prompt = prompt_file.read()
+        except (OSError, UnicodeError, ValueError) as exc:
+            parser.error(f"cannot read --prompt-file {str(args.prompt_file)!r}: {exc}")
+    return args
 
 
 def run_cli(spec: LlmCliSpec, args: argparse.Namespace) -> None:
+    """Run one invocation without changing the provider's environment."""
+    token = _model_override.set(getattr(args, "model", None))
+    try:
+        _dispatch(spec, args)
+    finally:
+        _model_override.reset(token)
+
+
+def _dispatch(spec: LlmCliSpec, args: argparse.Namespace) -> None:
     """Dispatch one parsed command line through the shared flows.
 
     Order of resolution: the ``--tool-call`` guard first (so an unsupported
