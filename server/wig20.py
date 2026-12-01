@@ -34,7 +34,7 @@ from .llm import (
     get_llm_model,
     _query_with_web_search,
 )
-from .llm_web import LLM_USE_WEB_SEARCH
+from .llm_web import LLM_USE_WEB_SEARCH, get_llm_max_searches, get_llm_web_provider
 
 # --- Fallback (last known) WIG20 constituents --------------------------------
 DEFAULT_WIG20_TICKERS = [
@@ -106,6 +106,8 @@ class Wig20Diagnostics:
         self.model = model
         self.requested_at = datetime.now()  # when this lookup started
         self.source = None           # "web_search" when attempted
+        self.web_provider = None
+        self.max_searches = None
         self.answer = None
         self.visited_urls = []       # filtered/deduped search sources (see below)
         self.cited_urls = []         # URLs actually cited in the final answer
@@ -129,6 +131,8 @@ class Wig20Diagnostics:
             "requested_at": self.requested_at.isoformat(timespec="seconds"),
             "model": self.model,
             "source": self.source,
+            "web_provider": self.web_provider,
+            "max_searches": self.max_searches,
             "answer": self.answer,
             "visited_urls": list(self.visited_urls),
             "cited_urls": list(self.cited_urls),
@@ -349,7 +353,12 @@ def query_wig20_via_llm(diag):
 
     diag.source = "web_search"
     try:
-        content, cited, searched = _query_with_web_search(_PROMPT)
+        diag.web_provider = get_llm_web_provider()
+        if diag.web_provider != "native":
+            diag.max_searches = get_llm_max_searches()
+        content, cited, searched = _query_with_web_search(
+            _PROMPT, web_provider=diag.web_provider, max_searches=diag.max_searches
+        )
         diag.answer = content
         if not any(entry.get("url") for entry in (*cited, *searched)):
             raise RuntimeError("web search returned no sources")

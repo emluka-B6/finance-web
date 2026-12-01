@@ -1202,6 +1202,12 @@ legend {
   scroll-margin-top: calc(var(--app-navbar-height) + 1rem);
 }
 
+.app-diagnostics-answer {
+  white-space: pre-wrap;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
 @media (min-width: 1200px) {
   .app-diagnostics-details {
     position: sticky;

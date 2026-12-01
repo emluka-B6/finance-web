@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
 from contextlib import contextmanager
 from fcntl import LOCK_EX, flock
@@ -74,6 +75,17 @@ def execution_status(record):
     if record.get('validated'):
         return 'Validated', 'Reviewed and marked valid.'
     return 'Unrevised', 'Awaiting manual review.'
+
+
+def answer_chunks(answer):
+    """Preserve the raw answer, allowing breaks after JSON string separators."""
+    if '\n' in answer or '\r' in answer:
+        return [answer]
+    string = r'"(?:[^"\\]|\\.)*"'
+    if not re.fullmatch(rf'\s*\[\s*{string}(?:\s*,\s*{string})*\s*\]\s*', answer):
+        return [answer]
+    offsets = [0, *(match.end() for match in re.finditer(rf'{string}\s*,', answer)), len(answer)]
+    return [answer[start:end] for start, end in zip(offsets, offsets[1:])]
 
 
 def search_hosts(record):

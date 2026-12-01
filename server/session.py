@@ -11,7 +11,7 @@ from sqlalchemy import func
 
 from misc.extensions import db  # your global SQLAlchemy instance
 from . import wig20
-from .diagnostics import diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
+from .diagnostics import answer_chunks, diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
 
 
 class ActivityLog(db.Model):
@@ -106,7 +106,7 @@ def ai_diagnostics():
     record = entries[selected][1] if selected else None
     return render_template('ai_diagnostics.html', entries=reversed(list(entries.items())),
                            selected=selected, record=record, hosts=search_hosts(record or {}),
-                           csrf_token=token, execution_status=execution_status)
+                           csrf_token=token, execution_status=execution_status, answer_chunks=answer_chunks)
 
 def get_hours_map(cutoff):
     # Group by HOUR of the day (0–23)

@@ -1,6 +1,13 @@
 import pytest
 
 from server.diagnostics import diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
+from server.diagnostics import answer_chunks
+
+
+def test_answer_chunks_preserve_tickers_and_raw_text():
+    answer = ' ["PKO.WA","PKN.WA", "item,with comma"] '
+    assert answer_chunks(answer) == [' ["PKO.WA",', '"PKN.WA",', ' "item,with comma"] ']
+    assert answer_chunks('Ordinary answer\nSecond line') == ['Ordinary answer\nSecond line']
 
 
 @pytest.mark.parametrize(('record', 'expected'), [

@@ -50,9 +50,15 @@
                 {% if record is not none %}
                 {% set status, reason = execution_status(record) %}
                 <p><strong>{{ status }}</strong> — {{ reason }}</p>
+                <dl>
+                    <dt>Web search provider</dt>
+                    <dd>{{ record.get('web_provider') or 'Not recorded' }}</dd>
+                    <dt>Max searches</dt>
+                    <dd>{% if record.get('max_searches') is not none %}{{ record.max_searches }}{% elif record.get('web_provider') == 'native' %}Not set by the app{% else %}Not recorded{% endif %}</dd>
+                </dl>
                 <h3 class="h6">Answer</h3>
                 {% if status != 'Invalid' %}
-                <pre class="text-wrap text-break">{{ record.answer }}</pre>
+                <pre class="app-diagnostics-answer">{% for chunk in answer_chunks(record.answer) %}{{ chunk }}{% if not loop.last %}<wbr>{% endif %}{% endfor %}</pre>
                 {% else %}
                 <p class="text-body-secondary">No answer was recorded for this execution.</p>
                 {% endif %}

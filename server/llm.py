@@ -374,7 +374,7 @@ def _bind_recording_provider(web_provider):
     )
 
 
-def _query_with_external_web_search(prompt):
+def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=None):
     """Let the model search an external provider itself, then return the answer.
 
     The provider is called through its SDK, and the exchange is orchestrated by
@@ -390,8 +390,9 @@ def _query_with_external_web_search(prompt):
     Returns ``(content, cited, searched)``; an external provider exposes the
     pages it read but no citations, so ``cited`` is always empty.
     """
-    provider = _bind_recording_provider(get_llm_web_provider())
-    max_searches = get_llm_max_searches()
+    provider = _bind_recording_provider(web_provider or get_llm_web_provider())
+    if max_searches is None:
+        max_searches = get_llm_max_searches()
     print(
         f"Querying {get_llm_model()} with the {provider.name} web_search tool "
         f"(approach: {provider.approach}, max searches: {max_searches})..."
@@ -402,7 +403,7 @@ def _query_with_external_web_search(prompt):
     return answer.text, [], list(provider.sources)
 
 
-def _query_with_web_search(prompt):
+def _query_with_web_search(prompt, *, web_provider=None, max_searches=None):
     """Web-search the prompt and return ``(content, cited, searched)``.
 
     Dispatches on the web provider chosen in the Settings page: ``native`` uses
@@ -410,9 +411,10 @@ def _query_with_web_search(prompt):
     external providers (``tavily``/``parallel``/``glm``) are searched by the
     model itself through the shared tool-call driver.
     """
-    if get_llm_web_provider() == "native":
+    web_provider = web_provider or get_llm_web_provider()
+    if web_provider == "native":
         return _query_with_native_web_search(prompt)
-    return _query_with_external_web_search(prompt)
+    return _query_with_external_web_search(prompt, web_provider=web_provider, max_searches=max_searches)
 
 
 def _query_with_native_web_search(prompt):
