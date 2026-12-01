@@ -68,6 +68,9 @@
                     {% for host in hosts %}<li class="app-pill app-pill-secondary text-break text-wrap">{{ host }}</li>{% endfor %}
                 </ul>
                 {% else %}<p class="text-body-secondary">No web search hosts were recorded.</p>{% endif %}
+                {% endif %}
+                <div id="diagnostics-error" class="alert alert-danger mb-2" role="alert" hidden></div>
+                {% if record is not none %}
                 <form method="post" action="{{ url_for('stats.ai_diagnostics') }}" class="d-flex flex-wrap align-items-center gap-2">
                     <input type="hidden" name="entry" value="{{ selected }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

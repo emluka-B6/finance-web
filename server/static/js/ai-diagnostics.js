@@ -1,11 +1,15 @@
 (() => {
     const workspace = document.getElementById('diagnostics-workspace');
     const feedback = document.getElementById('diagnostics-feedback');
+    const errorMessage = 'Could not refresh the diagnostics. Reload the page before trying again.';
     let pending = false;
 
     async function update(url, options, focusRow) {
         if (pending) return;
         pending = true;
+        const error = workspace.querySelector('#diagnostics-error');
+        if (error) error.hidden = true;
+        feedback.textContent = '';
         workspace.setAttribute('aria-busy', 'true');
         try {
             const response = await fetch(url, options);
@@ -20,12 +24,17 @@
             const selected = workspace.querySelector('[data-diagnostics-entry][aria-current]');
             if (focusRow) (selected || workspace.querySelector('#execution-details'))?.focus({ preventScroll: true });
             window.scrollTo({ top: scrollY, behavior: 'instant' });
-            feedback.classList.add('visually-hidden');
             feedback.textContent = workspace.querySelector('#execution-details .alert')?.textContent.trim()
                 || 'Execution details updated.';
         } catch {
-            feedback.classList.remove('visually-hidden');
-            feedback.textContent = 'Could not refresh the diagnostics. Reload the page before trying again.';
+            const error = workspace.querySelector('#diagnostics-error');
+            if (error) {
+                error.hidden = false;
+                error.textContent = errorMessage;
+                error.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            } else {
+                feedback.textContent = errorMessage;
+            }
         } finally {
             pending = false;
             workspace.removeAttribute('aria-busy');
@@ -44,6 +53,7 @@
         event.preventDefault();
         const body = new FormData(event.target);
         body.set(event.submitter.name, event.submitter.value);
-        update(event.target.action, { method: 'POST', body }, true);
+        // The review buttons named "action" shadow the form's action property.
+        update(event.target.getAttribute('action'), { method: 'POST', body }, true);
     });
 })();
