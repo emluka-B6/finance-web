@@ -152,17 +152,24 @@ def _dsml_call(query: str) -> str:
 def test_driver_only_one_search_when_dsml_in_final_turn():
     """A DSML call in the grounded turn is stripped, never searched again."""
     provider = _FakeProvider()
-    replies = [_dsml_call("first"), _dsml_call("second")]
+    replies = [_dsml_call("first"), f"<{BAR}DSML{BAR} calls>\n"
+               f"{_dsml_call('second')}\n</{BAR}DSML{BAR} calls>", '["PKO.WA"]']
     calls = {"n": 0}
 
     def chat(messages, tools=None, tool_choice=None):
         calls["n"] += 1
+        if calls["n"] == 3:
+            assert tools is None and tool_choice is None
+            assert [m["role"] for m in messages] == ["system", "user"]
+            assert json.loads(messages[-1]["content"]) == {
+                "request": "Q?", "search_results": ['{"results": []}'],
+            }
         return {"role": "assistant", "content": replies[calls["n"] - 1]}
 
     answer = tool_call.answer_with_tool_call("Q?", chat, provider, max_searches=1)
     assert len(provider.run_calls) == 1
-    assert calls["n"] == 2
-    assert answer == ""
+    assert calls["n"] == 3
+    assert answer == '["PKO.WA"]'
 
 
 def test_driver_logs_dsml_recovery(capsys):
@@ -196,6 +203,7 @@ def test_driver_logs_stripped_final_dsml(capsys):
             ],
         },
         {"role": "assistant", "content": _dsml_call("stray")},
+        {"role": "assistant", "content": "Grounded answer."},
     ]
     calls = {"n": 0}
 

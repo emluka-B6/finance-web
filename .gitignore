@@ -224,6 +224,7 @@ server/cache/
 server/flask_session/
 flask_session/
 cache/
+prompts/
 
 # Windows metadata
 *:Zone.Identifier

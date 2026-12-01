@@ -47,7 +47,7 @@ _DSML_PARAMETER_RE = re.compile(
 )
 _DSML_WRAPPER_RE = re.compile(
     r"<?\s*/?\s*" + re.escape(DSML_TOKEN)
-    + r"\s*(?:function_calls|tool_calls)\s*>?"
+    + r"[\s_]*(?:(?:function|tool)[\s_]+)?calls\s*>?"
 )
 
 
