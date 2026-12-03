@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
 
 <div class="chart-view">
+  {% set display_name = name | company_display_name(symbol) %}
   <div class="chart-header">
     <div class="chart-quote">
       {% if quote %}
@@ -14,10 +15,10 @@
         <span class="{{ 'text-success' if quote.change > 0 else 'text-danger' if quote.change < 0 else '' }}"><span class="visually-hidden">Day change: </span>{{ '%+.2f' | format(quote.change) if quote.change else '0.00' }}%</span>
       {% endif %}
     </div>
-    <h1 class="app-chart-title">{{ name }}</h1>
+    <h1 class="app-chart-title">{{ display_name }}</h1>
     <button id="fav-btn" type="button" class="btn btn-link app-fav-btn"
             title="{{ 'Remove from favorites' if is_favorite(symbol) else 'Add to favorites' }}"
-            aria-label="{{ 'Remove' if is_favorite(symbol) else 'Add' }} {{ name }} {{ 'from' if is_favorite(symbol) else 'to' }} favorites"
+            aria-label="{{ 'Remove' if is_favorite(symbol) else 'Add' }} {{ display_name }} {{ 'from' if is_favorite(symbol) else 'to' }} favorites"
             aria-pressed="{{ 'true' if is_favorite(symbol) else 'false' }}">
       <i id="fav-icon"
          class="fa{{ 's' if is_favorite(symbol) else 'r' }} fa-star"

@@ -12,6 +12,7 @@ from misc.extensions import db
 from .favs import fav_bp
 from .news import dashboard_bp
 from .chart import chart_bp
+from .company_names import company_display_name
 from .table import table_bp, get_company_name
 from .session import stats_bp, log_activity, clean_old_logs
 from .user import user_bp, login_manager
@@ -24,6 +25,7 @@ session = Session()
 
 def create_app(config=None):
     app = Flask(__name__)
+    app.add_template_filter(company_display_name)
 
     # Default config
     # app.config.from_pyfile("config.py")

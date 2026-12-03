@@ -82,7 +82,7 @@
                                     <li>
                                         <a class="dropdown-item {% if request.view_args.get('symbol') == company.symbol %}active{% endif %}"
                                             href="{{ url_for('chart.selected_chart', symbol=company.symbol) }}">
-                                            {{ company.name }}
+                                            {{ company.name | company_display_name(company.symbol) }}
                                         </a>
                                     </li>
                                     {% endfor %}
@@ -92,7 +92,7 @@
                                     <li>
                                         <a class="dropdown-item {% if request.view_args.get('symbol') == company.symbol %}active{% endif %}"
                                             href="{{ url_for('chart.selected_chart', symbol=company.symbol) }}">
-                                            {{ company.name }}
+                                            {{ company.name | company_display_name(company.symbol) }}
                                         </a>
                                     </li>
                                     {% endfor %}
@@ -166,7 +166,7 @@
                         <ul class="dropdown-menu" aria-labelledby="favoritesDropdown" id="favorites-list">
                             {% for fav in session.get('favorites', []) %}
                             <li>
-                                <a class="dropdown-item" href="{{ url_for('chart.selected_chart', symbol=fav.symbol) }}">{{ fav.name }}</a>
+                                <a class="dropdown-item" href="{{ url_for('chart.selected_chart', symbol=fav.symbol) }}">{{ fav.name | company_display_name(fav.symbol) }}</a>
                             </li>
                             {% else %}
                             <li><span class="dropdown-item-text app-dropdown-empty">No favorites yet</span></li>
