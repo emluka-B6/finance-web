@@ -172,6 +172,30 @@ def test_driver_only_one_search_when_dsml_in_final_turn():
     assert answer == '["PKO.WA"]'
 
 
+def test_driver_retries_blank_answer_after_two_searches():
+    provider = _FakeProvider()
+    replies = iter([
+        _dsml_call("first"), _dsml_call("second"), None, '["PKO.WA"]',
+    ])
+    requests = []
+
+    def chat(messages, tools=None, tool_choice=None):
+        requests.append((list(messages), tools, tool_choice))
+        return {"role": "assistant", "content": next(replies)}
+
+    assert tool_call.answer_with_tool_call(
+        "Return JSON", chat, provider, max_searches=2
+    ) == '["PKO.WA"]'
+    assert [call["prompt"] for call in provider.run_calls] == ["first", "second"]
+    assert len(requests) == 4
+    assert requests[2][1:] == requests[3][1:] == (None, None)
+    messages = requests[3][0]
+    assert [message["role"] for message in messages] == ["system", "user"]
+    assert json.loads(messages[-1]["content"]) == {
+        "request": "Return JSON", "search_results": ['{"results": []}'] * 2,
+    }
+
+
 def test_driver_logs_dsml_recovery(capsys):
     """Recovering a tool-call-turn DSML call prints a console note."""
     replies = [_dsml_call("Fed rate 2026"), "The Fed held rates."]
