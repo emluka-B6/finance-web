@@ -1,5 +1,8 @@
 # Shared research dependency
 
+For a reproducible install, run `python -m pip install -r requirements-research.txt`
+from the repository root. The file pins the shared library to a Git commit.
+
 For local development, clone `llm_research` next to your `emluka-B6/finance-web`
 checkout. From the root of the finance-web checkout, install the sibling
 checkout in the same Python environment you use to run the app and its CLI tools:
