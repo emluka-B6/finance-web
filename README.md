@@ -11,6 +11,12 @@ checkout in the same Python environment you use to run the app and its CLI tools
 python -m pip install -e ../llm_research
 ```
 
+To opt into LangChain chat, install `python -m pip install -e '../llm_research[langchain]'`
+from the repository root and set `LLM_CHAT_BACKEND=langchain` with OpenAI selected.
+This applies to plain chat and model-driven external search (including Tavily
+and Parallel). Native search keeps its existing provider-specific path. Unset
+the variable to return to the existing SDK/HTTP selection.
+
 # Finance Web
 
 A Flask-based finance dashboard for viewing market news, stock tables, interactive OHLC charts, and a session-backed list of favourite tickers. The application obtains market data and news from Yahoo Finance.
