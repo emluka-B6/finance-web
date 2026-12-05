@@ -233,11 +233,9 @@ def _sdk_chat_turn(entry, messages, tools=None, tool_choice=None):
                                            error=RuntimeError)
     client_kwargs = {"base_url": get_llm_base_url()} if entry["sdk_base_url"] else {}
     client = client_class(api_key=_require_api_key(), **client_kwargs)
-    kwargs = {"tools": tools, "tool_choice": tool_choice or "auto"} if tools else {}
-    response = client.chat.completions.create(
-        model=get_llm_model(), messages=messages, stream=False, **kwargs
+    return llm_chat.sdk_chat_turn(
+        client, get_llm_model(), messages, tools=tools, tool_choice=tool_choice
     )
-    return llm_chat.chat_message_dict(response.choices[0].message)
 
 
 def _chat_turn_sdk_openai(messages, tools=None, tool_choice=None):

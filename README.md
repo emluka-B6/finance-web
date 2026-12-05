@@ -1,8 +1,8 @@
 # Shared research dependency
 
-For local development, clone `llm_research` next to `first_web_app`. From the
-root of `first_web_app`, install the sibling checkout in the same Python
-environment you use to run this app and its CLI tools:
+For local development, clone `llm_research` next to your `emluka-B6/finance-web`
+checkout. From the root of the finance-web checkout, install the sibling
+checkout in the same Python environment you use to run the app and its CLI tools:
 
 ```sh
 python -m pip install -e ../llm_research
@@ -123,17 +123,17 @@ python tools/create_test_worktree.py <revision> <worktree-name>
 For example, to test the previous commit:
 
 ```bash
-python tools/create_test_worktree.py HEAD~1 first_web_app-previous
-cd ../first_web_app-previous
+python tools/create_test_worktree.py HEAD~1 finance-web-previous
+cd ../finance-web-previous
 ```
 
 When finished, return to the original repository root and remove the worktree and its copied database:
 
 ```bash
-python tools/remove_test_worktree.py first_web_app-previous
+python tools/remove_test_worktree.py finance-web-previous
 ```
 
-The creation tool refuses to overwrite an existing directory. Add `--no-database-copy` when a database copy is not needed. The removal tool refuses to delete a dirty worktree; use `python tools/remove_test_worktree.py --force first_web_app-previous` only when its uncommitted changes can be discarded. Run either tool with `--help` for all options.
+The creation tool refuses to overwrite an existing directory. Add `--no-database-copy` when a database copy is not needed. The removal tool refuses to delete a dirty worktree; use `python tools/remove_test_worktree.py --force finance-web-previous` only when its uncommitted changes can be discarded. Run either tool with `--help` for all options.
 
 ## Main routes
 
@@ -184,7 +184,7 @@ Tests are located in `server/tests` (the Flask application) and `tools/tests` (t
 ## Project layout
 
 ```text
-first_web_app/
+finance-web/
 ├── server/
 │   ├── app.py              # Flask application factory and configuration
 │   ├── chart.py            # Chart pages and OHLC endpoints
