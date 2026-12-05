@@ -1,3 +1,13 @@
+# Shared research dependency
+
+For local development, clone `llm_research` next to `first_web_app`. From the
+root of `first_web_app`, install the sibling checkout in the same Python
+environment you use to run this app and its CLI tools:
+
+```sh
+python -m pip install -e ../llm_research
+```
+
 # Finance Web
 
 A Flask-based finance dashboard for viewing market news, stock tables, interactive OHLC charts, and a session-backed list of favourite tickers. The application obtains market data and news from Yahoo Finance.
