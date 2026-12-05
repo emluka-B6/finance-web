@@ -12,7 +12,9 @@ python -m pip install -e ../llm_research
 ```
 
 To opt into LangChain chat, install `python -m pip install -e '../llm_research[langchain]'`
-from the repository root and set `LLM_CHAT_BACKEND=langchain` with OpenAI selected.
+from the repository root and set `LLM_CHAT_BACKEND=langchain`. This supports
+OpenAI, DeepSeek, and Z.ai GLM. GLM uses the OpenAI-compatible chat endpoint;
+model-driven external search requires a model that supports function tools.
 This applies to plain chat and model-driven external search (including Tavily
 and Parallel). Native search keeps its existing provider-specific path. Unset
 the variable to return to the existing SDK/HTTP selection.

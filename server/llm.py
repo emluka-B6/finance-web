@@ -281,11 +281,9 @@ def _chat_turn(messages, tools=None, tool_choice=None):
     provider = get_llm_provider()
     backend = os.getenv("LLM_CHAT_BACKEND", "default")
     if backend == "langchain":
-        if provider != "openai":
-            raise ValueError("LLM_CHAT_BACKEND=langchain currently requires OpenAI")
-        from llm_research.langchain_adapters import build_langchain_openai, langchain_chat_turn
+        from llm_research.langchain_adapters import build_langchain_chat, langchain_chat_turn
 
-        model = build_langchain_openai(get_llm_model(), _require_api_key(), get_llm_base_url())
+        model = build_langchain_chat(provider, get_llm_model(), _require_api_key(), get_llm_base_url())
         return langchain_chat_turn(model, messages, tools=tools, tool_choice=tool_choice)
     if backend != "default":
         raise ValueError("LLM_CHAT_BACKEND must be default or langchain")
