@@ -31,7 +31,7 @@ import os
 # server does not keep a second copy of the plumbing; project root is on
 # sys.path at runtime (the app is launched with ``python -m server.app``), so the
 # ``tools`` package import resolves.
-#   * tools/common.py           -- SDK class import with a pip-install hint.
+#   * llm_research.common           -- SDK class import with a pip-install hint.
 #   * llm_research.llm_chat         -- OpenAI-compatible chat-completions requests.
 #   * llm_research.llm_responses    -- OpenAI Responses API requests (web search).
 #   * llm_research.openai_responses -- Responses API payload parsing (text, URLs).
@@ -41,7 +41,7 @@ import os
 #                                  patch the shared driver).
 #   * llm_research.grounded_runner  -- the provider-neutral search/tool-call runner.
 #   * llm_research.llm_providers    -- the LLM adapter the runner drives.
-from tools import common, glm
+from llm_research import common, glm
 from llm_research import (
     glm_search,
     grounded_runner,
@@ -255,7 +255,7 @@ def _chat_turn_requests(messages, tools=None, tool_choice=None):
     """One chat turn via the shared ``requests`` helper.
 
     DeepSeek ships no official Python SDK, so its turn goes through
-    ``llm_research.llm_chat`` exactly as ``tools/deepseek.py`` does.
+    ``llm_research.llm_chat`` exactly as ``llm_research.deepseek`` does.
     """
     return llm_chat.chat_turn(
         f"{get_llm_base_url().rstrip('/')}/chat/completions",
@@ -338,7 +338,7 @@ def _query_chat(prompt):
 # The web-search settings (which provider, which budget) come from ``llm_web``;
 # these are the requests that use them.
 #
-# The Responses API payload parsing is shared with tools/gpt.py via
+# The Responses API payload parsing is shared with llm_research.gpt via
 # ``llm_research.openai_responses``; these aliases keep the module's existing
 # ``_extract_urls``/``_source_entry``/``_extract_response_text`` names (used by
 # server/tests/test_wig20.py) working unchanged.
@@ -459,7 +459,7 @@ def _query_with_openai_native_web_search(prompt):
     print(f"Querying OpenAI Responses API with web search: {url}")
 
     # The request shape (Bearer auth, the web_search tool, the forcing
-    # tool_choice and the sources include) is shared with tools/gpt.py via
+    # tool_choice and the sources include) is shared with llm_research.gpt via
     # llm_research.llm_responses; only the URL, key and model are the server's own.
     data = llm_responses.responses_completions(
         url,
