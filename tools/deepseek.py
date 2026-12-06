@@ -4,15 +4,15 @@
 DeepSeek's API has no built-in web-search tool, so live results are pulled from
 an external web-search provider and passed to DeepSeek as context. The provider
 plumbing -- registry, normalisation, ``search_web``, console output, and the
-grounding messages -- lives in ``tools/web_search.py`` and is shared with
+grounding messages -- lives in ``llm_research.web_search`` and is shared with
 ``tools/glm.py``, which grounds Z.ai the same way. Three providers are
 supported and selected with ``--web-provider``:
 
-* ``tavily``   -- ``tools/tavily_search.py``; returns results plus a short
+* ``tavily``   -- ``llm_research.tavily_search``; returns results plus a short
   LLM-generated ``answer``.
-* ``parallel`` -- ``tools/parallel_search.py``; returns relevance-ranked
+* ``parallel`` -- ``llm_research.parallel_search``; returns relevance-ranked
   ``excerpts`` but no answer, so only the raw results feed DeepSeek.
-* ``glm``      -- ``tools/glm_search.py``; Z.ai's standalone Web Search API
+* ``glm``      -- ``llm_research.glm_search``; Z.ai's standalone Web Search API
   returns raw ``content`` but no answer, so only the raw results feed DeepSeek.
 
 Two approaches are demonstrated, differing only in how the web provider is called
@@ -62,9 +62,9 @@ Usage::
     python tools/deepseek.py --tool-call --web-provider tavily --max-searches 3
 
     # Raw web provider results only, without DeepSeek:
-    python tools/tavily_search.py --approach sdk
-    python tools/parallel_search.py --approach sdk
-    python tools/glm_search.py --approach sdk
+    python -m llm_research.tavily_search --approach sdk
+    python -m llm_research.parallel_search --approach sdk
+    python -m llm_research.glm_search --approach sdk
 """
 
 import argparse
@@ -79,13 +79,14 @@ if __package__ in (None, ""):  # Support ``python tools/deepseek.py``.
 # driver live in their own modules so they can be reused -- and run on their own
 # -- without this DeepSeek wrapper, and so ``tools/glm.py``/``tools/gpt.py``
 # ground their models through the same code.
-from tools import common, llm_chat, llm_cli, llm_providers, web_search
+from tools import common, llm_cli
+from llm_research import llm_chat, llm_providers, web_search
 
 DEEPSEEK_CHAT_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-v4-pro"
 
 # Web-search providers selectable through ``--web-provider``; the registry and
-# the per-provider default result caps live in ``tools/web_search.py``, shared
+# the per-provider default result caps live in ``llm_research.web_search``, shared
 # with ``tools/glm.py``.
 WEB_PROVIDERS = web_search.WEB_PROVIDERS
 DEFAULT_WEB_PROVIDER = web_search.DEFAULT_WEB_PROVIDER

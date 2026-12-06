@@ -24,9 +24,6 @@ def test_module_and_direct_script_entry_points_are_both_supported():
         ("tools.gpt", "tools/gpt.py"),
         ("tools.glm", "tools/glm.py"),
         ("tools.deepseek", "tools/deepseek.py"),
-        ("tools.tavily_search", "tools/tavily_search.py"),
-        ("tools.parallel_search", "tools/parallel_search.py"),
-        ("tools.glm_search", "tools/glm_search.py"),
     ):
         module_result = _run("-m", module)
         script_result = _run(script)
@@ -34,3 +31,10 @@ def test_module_and_direct_script_entry_points_are_both_supported():
         assert script_result.returncode == 0, script_result.stderr
         assert "usage:" in module_result.stdout.lower()
         assert "usage:" in script_result.stdout.lower()
+
+
+def test_shared_search_module_entry_points():
+    for provider in ("tavily", "parallel", "glm"):
+        result = _run("-m", f"llm_research.{provider}_search")
+        assert result.returncode == 0, result.stderr
+        assert "usage:" in result.stdout.lower()

@@ -21,11 +21,11 @@ Grounding the answer works two ways, selected with ``--web-provider``:
   ``web_search`` tool is attached to the chat call, which searches and answers
   in one shot. This is the surface described above, and it still borrows
   ``glm_search`` for the API config, SDK client, and source formatting.
-* ``tavily`` / ``parallel`` -- an external web provider (``tools/tavily_search.py``
-  / ``tools/parallel_search.py``) is searched first and its results are passed
+* ``tavily`` / ``parallel`` -- an external web provider (``llm_research.tavily_search``
+  / ``llm_research.parallel_search``) is searched first and its results are passed
   to the chat as context, exactly as ``tools/deepseek.py`` does. This lets the
   same question be compared across providers on identical evidence; the shared
-  web provider plumbing lives in ``tools/web_search.py``.
+  web provider plumbing lives in ``llm_research.web_search``.
 
 A third mode, ``--tool-call``, lets Z.ai drive the search itself the way
 ``tools/deepseek.py`` does: the prompt goes straight to the model with a
@@ -67,7 +67,7 @@ Usage::
     python tools/glm.py --tool-call --web-provider tavily --max-searches 3
 
     # Standalone Web Search API, without the chat step:
-    python tools/glm_search.py --approach sdk
+    python -m llm_research.glm_search --approach sdk
 """
 
 import argparse
@@ -82,19 +82,18 @@ if __package__ in (None, ""):  # Support ``python tools/glm.py``.
 # The Z.ai API config and the standalone Web Search API live in their own
 # module so they can be reused -- and run on their own -- without this chat
 # wrapper, the same split ``tools/deepseek.py`` uses for Tavily/Parallel.
-# ``tools/web_search.py`` holds the external-provider abstraction shared with
+# ``llm_research.web_search`` holds the external-provider abstraction shared with
 # ``tools/deepseek.py`` (Tavily/Parallel, selected with ``--web-provider``).
-from tools import (
-    common,
+from tools import common, llm_cli
+from llm_research import (
     glm_search,
     llm_chat,
-    llm_cli,
     llm_providers,
     search_format,
     web_search,
 )
 
-# The base URL is shared with ``tools/glm_search.py``; credentials and the
+# The base URL is shared with ``llm_research.glm_search``; credentials and the
 # model are resolved lazily so importing this module has no configuration side
 # effects.
 ZAI_BASE_URL = glm_search.ZAI_BASE_URL
@@ -104,7 +103,7 @@ DEFAULT_ZAI_MODEL = "glm-5.3-Flash"
 # Grounding sources selectable through ``--web-provider``: Z.ai's own
 # ``web_search`` chat tool (``native``) or an external web provider whose results
 # feed the chat, the way ``tools/deepseek.py`` does. The external-provider
-# registry and its default result caps live in ``tools/web_search.py``; Z.ai's
+# registry and its default result caps live in ``llm_research.web_search``; Z.ai's
 # standalone Web Search API (``glm``) is left out because ``native`` already
 # covers Z.ai here.
 WEB_PROVIDERS = ("native",) + tuple(
@@ -175,7 +174,7 @@ def zai_chat_sdk(
     """Call /chat/completions via the official Z.ai SDK.
 
     The SDK client builder and its "zai-sdk not installed" hint are shared from
-    ``tools/glm_search.py``, which needs the same client for ``--approach sdk``.
+    ``llm_research.glm_search``, which needs the same client for ``--approach sdk``.
     """
     client = glm_search._get_zai_client()
 
@@ -214,7 +213,7 @@ def _chat_sdk(messages, tools=None, tool_choice=None) -> dict:
 
     The SDK counterpart of ``_chat_requests`` (``--approach sdk-chat``). The
     typed SDK message is flattened by the shared ``llm_chat.chat_message_dict``
-    (Z.ai's models cannot be dumped; see ``tools/llm_chat.py``).
+    (Z.ai's models cannot be dumped; see ``llm_research.llm_chat``).
     """
     response = zai_chat_sdk(messages, tools=tools, tool_choice=tool_choice)
     return llm_chat.chat_message_dict(response.choices[0].message)

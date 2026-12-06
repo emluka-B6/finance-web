@@ -30,13 +30,13 @@ import os
 # appear on the Settings page without touching this module. Only "native" (the
 # OpenAI built-in tool) is defined here, because it is a property of the LLM
 # endpoint rather than of a search provider.
-from tools import web_search as _tools_web_search
+from llm_research import web_search as _tools_web_search
 
 LLM_USE_WEB_SEARCH = os.environ.get("LLM_USE_WEB_SEARCH", "1").lower() in ("1", "true", "yes")
 
 # Web-search providers offered in the Settings page. "native" uses the selected
 # model provider's built-in web search; the
-# rest are the external providers registered in ``tools/web_search.py``, whose
+# rest are the external providers registered in ``llm_research.web_search``, whose
 # results the model fetches itself through the shared tool-call driver.
 LLM_WEB_PROVIDERS = {
     "native": {"label": "(built-in web search)"},

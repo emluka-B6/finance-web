@@ -26,8 +26,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import common, grounded_runner, tool_call, web_search
-from .llm_providers import LlmProvider
+from llm_research import grounded_runner, tool_call, web_search
+from llm_research.llm_providers import LlmProvider
+
+from . import common
 
 #: ``--approach`` choices mapped to the transport key ``build_llm``/
 #: ``web_search.bind_provider`` expect.

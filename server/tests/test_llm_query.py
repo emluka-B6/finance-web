@@ -2,8 +2,8 @@
 
 The server no longer builds request bodies itself: a chat turn goes through the
 selected provider's SDK where one exists (DeepSeek falls back to the shared
-``tools.llm_chat`` helper), the native web search to ``tools.llm_responses`` +
-``tools.openai_responses``, and the external web providers to the shared
+``llm_research.llm_chat`` helper), the native web search to ``llm_research.llm_responses`` +
+``llm_research.openai_responses``, and the external web providers to the shared
 tool-call driver. These tests pin that wiring without any network by stubbing
 the shared helpers. The chat turns and the web-search query paths live in
 ``llm.py``, while the web-search settings (provider selection, search budget)

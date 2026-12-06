@@ -5,7 +5,8 @@ therefore be read when an API operation is executed, not frozen while a module
 is imported.
 """
 
-from tools import common, deepseek, glm, gpt, tavily_search
+from tools import common, deepseek, glm, gpt
+from llm_research import tavily_search
 
 
 class _Response:

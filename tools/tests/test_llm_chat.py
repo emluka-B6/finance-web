@@ -1,4 +1,4 @@
-"""Tests for the payload readers in ``tools/llm_chat.py``.
+"""Tests for the payload readers in ``llm_research.llm_chat``.
 
 ``field_value`` and ``chat_message_dict`` read a chat payload back out of either
 a plain dict (the ``requests`` paths) or a typed SDK model (the ``sdk`` paths).
@@ -6,7 +6,7 @@ They are shared by ``tools/glm.py`` and ``server/llm.py``, both of which flatten
 Z.ai SDK messages (whose models cannot be dumped).
 """
 
-from tools import llm_chat
+from llm_research import llm_chat
 
 
 def test_field_value_reads_dicts_and_objects():

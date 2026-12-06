@@ -2,7 +2,7 @@
 
 import json
 
-from tools import grounded_runner, llm_providers, web_search
+from llm_research import grounded_runner, llm_providers, web_search
 
 
 class _SearchProvider:

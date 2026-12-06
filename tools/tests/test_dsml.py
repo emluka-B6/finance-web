@@ -1,4 +1,4 @@
-"""Tests for ``tools/dsml.py`` -- the DeepSeek DSML tool-call parser.
+"""Tests for ``llm_research.dsml`` -- the DeepSeek DSML tool-call parser.
 
 Pure string parsing: no network, no keys. The markup mirrors what DeepSeek's
 thinking mode emits (fullwidth-bar DSML tags around ``invoke``/``parameter``).
@@ -6,7 +6,7 @@ thinking mode emits (fullwidth-bar DSML tags around ``invoke``/``parameter``).
 
 import json
 
-from tools import dsml
+from llm_research import dsml
 
 BAR = "\uff5c"  # fullwidth vertical bar, the DSML token's character
 

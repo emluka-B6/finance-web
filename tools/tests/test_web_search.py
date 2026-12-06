@@ -1,4 +1,4 @@
-"""Tests for ``tools/web_search.py`` and the provider classes.
+"""Tests for ``llm_research.web_search`` and the provider classes.
 
 These cover the pure/formatting surface that the refactor moved around: the
 provider registry, result normalisation (now delegated to each provider's
@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from tools import parallel_search, web_search
+from llm_research import parallel_search, web_search
 
 
 TAVILY_PAYLOAD = {

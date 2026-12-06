@@ -1,4 +1,4 @@
-"""Tests for ``tools/tool_call.py`` -- the model-driven (``--tool-call``) path.
+"""Tests for ``llm_research.tool_call`` -- the model-driven (``--tool-call``) path.
 
 The driver takes a ``chat`` callable and a bound web-search provider
 (``web_search.BoundProvider``); both are faked here so the tests stay offline
@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from tools import tool_call
+from llm_research import tool_call
 
 BAR = "\uff5c"
 

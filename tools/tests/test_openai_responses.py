@@ -1,11 +1,11 @@
-"""Tests for ``tools/openai_responses.py`` -- the shared Responses API parsing.
+"""Tests for ``llm_research.openai_responses`` -- the shared Responses API parsing.
 
 This module is the single home for the payload parsing that ``server/llm.py``
 and ``tools/gpt.py`` both use, so these tests pin the behaviour both rely on.
 Pure dict-in/dict-out: no network, no keys.
 """
 
-from tools import openai_responses
+from llm_research import openai_responses
 
 
 def _payload() -> dict:

@@ -32,18 +32,17 @@ import os
 # sys.path at runtime (the app is launched with ``python -m server.app``), so the
 # ``tools`` package import resolves.
 #   * tools/common.py           -- SDK class import with a pip-install hint.
-#   * tools/llm_chat.py         -- OpenAI-compatible chat-completions requests.
-#   * tools/llm_responses.py    -- OpenAI Responses API requests (web search).
-#   * tools/openai_responses.py -- Responses API payload parsing (text, URLs).
-#   * tools/web_search.py       -- external web-search provider registry/binding.
-#   * tools/tool_call.py        -- the model-driven (tool-call) search driver
+#   * llm_research.llm_chat         -- OpenAI-compatible chat-completions requests.
+#   * llm_research.llm_responses    -- OpenAI Responses API requests (web search).
+#   * llm_research.openai_responses -- Responses API payload parsing (text, URLs).
+#   * llm_research.web_search       -- external web-search provider registry/binding.
+#   * llm_research.tool_call        -- the model-driven (tool-call) search driver
 #                                  (kept importable here for the tests that
 #                                  patch the shared driver).
-#   * tools/grounded_runner.py  -- the provider-neutral search/tool-call runner.
-#   * tools/llm_providers.py    -- the LLM adapter the runner drives.
-from tools import (
-    common,
-    glm,
+#   * llm_research.grounded_runner  -- the provider-neutral search/tool-call runner.
+#   * llm_research.llm_providers    -- the LLM adapter the runner drives.
+from tools import common, glm
+from llm_research import (
     glm_search,
     grounded_runner,
     llm_chat,
@@ -224,7 +223,7 @@ def _sdk_chat_turn(entry, messages, tools=None, tool_choice=None):
     whether it takes ``base_url`` -- both facts live in the provider registry
     entry. The assistant message is flattened by the shared
     ``llm_chat.chat_message_dict`` (Z.ai's models cannot be dumped; see
-    ``tools/llm_chat.py``).
+    ``llm_research.llm_chat``).
     """
     module_name, attr_name, package = entry["sdk"]
     # A RuntimeError (not SystemExit) so a missing SDK degrades the lookup
@@ -256,7 +255,7 @@ def _chat_turn_requests(messages, tools=None, tool_choice=None):
     """One chat turn via the shared ``requests`` helper.
 
     DeepSeek ships no official Python SDK, so its turn goes through
-    ``tools/llm_chat.py`` exactly as ``tools/deepseek.py`` does.
+    ``llm_research.llm_chat`` exactly as ``tools/deepseek.py`` does.
     """
     return llm_chat.chat_turn(
         f"{get_llm_base_url().rstrip('/')}/chat/completions",
@@ -274,7 +273,7 @@ def _chat_turn(messages, tools=None, tool_choice=None):
     """One OpenAI-compatible chat turn, returning the assistant ``message``.
 
     The ``chat`` callable the shared tool-call driver expects (see
-    ``tools/tool_call.py``). Each provider's official SDK is used where one
+    ``llm_research.tool_call``). Each provider's official SDK is used where one
     exists (OpenAI, Z.ai); DeepSeek ships no Python SDK, so its turn stays on
     ``requests``.
     """
@@ -340,7 +339,7 @@ def _query_chat(prompt):
 # these are the requests that use them.
 #
 # The Responses API payload parsing is shared with tools/gpt.py via
-# ``tools/openai_responses.py``; these aliases keep the module's existing
+# ``llm_research.openai_responses``; these aliases keep the module's existing
 # ``_extract_urls``/``_source_entry``/``_extract_response_text`` names (used by
 # server/tests/test_wig20.py) working unchanged.
 _extract_urls = openai_responses.extract_sources
@@ -384,7 +383,7 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
     """Let the model search an external provider itself, then return the answer.
 
     The provider is called through its SDK, and the exchange is orchestrated by
-    the shared grounded runner (``tools/grounded_runner.py``): its
+    the shared grounded runner (``llm_research.grounded_runner``): its
     ``tool_call`` flow delegates to the shared tool-call driver, which hands the
     model a ``web_search`` function backed by the bound provider. The runner's
     CLI ``print_tool_call`` variant is deliberately not used, so the server does
@@ -461,7 +460,7 @@ def _query_with_openai_native_web_search(prompt):
 
     # The request shape (Bearer auth, the web_search tool, the forcing
     # tool_choice and the sources include) is shared with tools/gpt.py via
-    # tools/llm_responses.py; only the URL, key and model are the server's own.
+    # llm_research.llm_responses; only the URL, key and model are the server's own.
     data = llm_responses.responses_completions(
         url,
         get_llm_api_key(),

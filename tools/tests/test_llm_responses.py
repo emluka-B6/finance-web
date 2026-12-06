@@ -1,4 +1,4 @@
-"""Tests for ``tools/llm_responses.py`` -- the shared Responses API helper.
+"""Tests for ``llm_research.llm_responses`` -- the shared Responses API helper.
 
 ``tools/gpt.py`` and ``server/llm.py`` both post to the OpenAI Responses API;
 this module is the single home for the request shape, so these tests pin the
@@ -8,7 +8,8 @@ behaviour both rely on. Pure/no network: ``requests.post`` (used by
 
 import pytest
 
-from tools import common, llm_responses
+from tools import common
+from llm_research import llm_responses
 
 
 class _Response:

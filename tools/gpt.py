@@ -5,8 +5,8 @@ This file is named ``gpt.py`` after the model family rather than ``openai.py``:
 a script at ``tools/openai.py`` would shadow the installed ``openai`` SDK
 package in ``site-packages`` once ``tools/`` lands on ``sys.path`` (the default
 when running ``python tools/gpt.py``), breaking ``from openai import OpenAI`` --
-the same conflict ``tools/glm.py``, ``tools/tavily_search.py`` and
-``tools/parallel_search.py`` avoid.
+the same conflict ``tools/glm.py``, ``llm_research.tavily_search`` and
+``llm_research.parallel_search`` avoid.
 
 OpenAI has native **web search** as a built-in tool. Unlike Z.ai, there is no
 standalone search endpoint that returns raw results: the only search surface is
@@ -30,12 +30,12 @@ three ways, selected with ``--web-provider``:
 * ``none`` -- no search at all: a plain Chat Completions call, the ungrounded
   baseline the other two modes are measured against.
 * ``tavily`` / ``parallel`` / ``glm`` -- an external web provider
-  (``tools/tavily_search.py`` / ``tools/parallel_search.py`` /
-  ``tools/glm_search.py``) is searched first and its results are passed to the
+  (``llm_research.tavily_search`` / ``llm_research.parallel_search`` /
+  ``llm_research.glm_search``) is searched first and its results are passed to the
   Responses API as context, exactly as ``tools/deepseek.py`` and
   ``tools/glm.py`` do. This lets the same question be compared across providers
   on identical evidence; the shared web provider plumbing lives in
-  ``tools/web_search.py``.
+  ``llm_research.web_search``.
 
 A further mode, ``--tool-call``, lets the model drive the search itself the way
 ``tools/deepseek.py`` does. Because the Responses API's function calling differs
@@ -81,9 +81,9 @@ Usage::
     python tools/gpt.py --tool-call --web-provider glm --approach sdk-chat
 
     # Standalone web provider results, without the OpenAI step:
-    python tools/tavily_search.py --approach sdk
-    python tools/parallel_search.py --approach sdk
-    python tools/glm_search.py --approach sdk
+    python -m llm_research.tavily_search --approach sdk
+    python -m llm_research.parallel_search --approach sdk
+    python -m llm_research.glm_search --approach sdk
 """
 
 import argparse
@@ -96,10 +96,9 @@ if __package__ in (None, ""):  # Support ``python tools/gpt.py``.
 
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # ``tools/deepseek.py`` and ``tools/glm.py``.
-from tools import (
-    common,
+from tools import common, llm_cli
+from llm_research import (
     llm_chat,
-    llm_cli,
     llm_providers,
     llm_responses,
     openai_responses,
@@ -116,7 +115,7 @@ DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
 # Responses API ``web_search`` tool (``native``), no search at all (``none``),
 # or an external web provider whose results feed the model, the way
 # ``tools/deepseek.py`` and ``tools/glm.py`` do. The external-provider registry
-# and its default result caps live in ``tools/web_search.py``.
+# and its default result caps live in ``llm_research.web_search``.
 WEB_PROVIDERS = ("native", "none") + tuple(web_search.WEB_PROVIDERS)
 DEFAULT_WEB_PROVIDER = "native"
 
@@ -175,7 +174,7 @@ def openai_response_requests(
     a list of grounded ``{"role", "content"}`` messages. The native grounding
     path passes the ``web_search`` tool plus its forcing/diagnostic parameters;
     the grounded path sends plain messages whose context is the web provider's
-    results. The request body is built by the shared ``tools/llm_responses.py``
+    results. The request body is built by the shared ``llm_research.llm_responses``
     helper, which ``server/llm.py`` uses too.
     """
     return llm_responses.responses_completions(
