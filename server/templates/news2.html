@@ -2,6 +2,7 @@
 {% block title %}News2{% endblock %}
 
 {% block content %}
+{% block dashboard_heading %}
 <div class="app-page-header">
     <div class="app-page-heading">
         <h1 class="app-page-title">Company dashboard</h1>
@@ -12,11 +13,14 @@
     </div>
 </div>
 
+{% endblock %}
+
 {% include "_flash.html" %}
 
 <div class="row g-4">
     <!-- LEFT COLUMN: News -->
     <div class="col-lg-8">
+        {% block dashboard_research %}
         <section class="card app-panel mb-4" aria-labelledby="general-market-news">
             <div class="news-panel-header">
                 <h2 class="section-title" id="general-market-news">General Market News</h2>
@@ -56,6 +60,7 @@
             </div>
         </section>
         {% endfor %}
+        {% endblock %}
     </div>
 
     <!-- RIGHT COLUMN: Favorites Table -->

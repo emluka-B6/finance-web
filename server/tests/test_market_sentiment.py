@@ -1,0 +1,108 @@
+import json
+from datetime import date, timedelta
+
+import pytest
+
+from server import market_sentiment as sentiment
+
+
+@pytest.mark.parametrize("status,last_attempt,has_report,expected", [
+    ("Failed", 105, True, True),
+    ("Failed", 105, False, True),
+    ("Success", 100, True, False),
+    ("Success", 99, True, True),
+    ("Success", 105, False, True),
+])
+def test_startup_retries_until_latest_slot_succeeds(status, last_attempt, has_report, expected):
+    payload = {"executions": [{"status": status}], "last_attempt": last_attempt}
+    if has_report:
+        payload["result"] = {"positive": [], "negative": []}
+    assert sentiment._needs_startup_refresh(payload, latest_slot=100) is expected
+
+
+def test_startup_refreshes_missing_cache():
+    assert sentiment._needs_startup_refresh({}, latest_slot=100)
+
+
+def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkeypatch, client):
+    monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
+    monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    today = date.today()
+    source = "https://example.com/research"
+
+    def event(headline, days_ago, url=source):
+        return dict(headline=headline, date=(today - timedelta(days=days_ago)).isoformat(),
+                    impact="May affect global equities", source_url=url)
+
+    answer = {
+        "positive": [event("Older upside", 1), event("Newest upside", 0), event("Too old", 3)],
+        "negative": [event("Downside driver", 1), event("Invalid source", 0, "javascript:bad")],
+    }
+    monkeypatch.setattr(sentiment, "_query_with_web_search",
+                        lambda prompt: (json.dumps(answer), [], [{"url": source}]))
+    limits = {"positive": 1, "negative": 5}
+    sentiment.refresh_market_sentiment(limits, 3)
+    payload = sentiment.load_market_sentiment()
+    assert [item["headline"] for item in payload["result"]["positive"]] == ["Newest upside"]
+    assert [item["headline"] for item in payload["result"]["negative"]] == ["Downside driver"]
+    monkeypatch.setattr(sentiment, "_query_with_web_search", lambda prompt: ("", [], []))
+    sentiment.refresh_market_sentiment(limits, 3)
+    assert sentiment.load_market_sentiment()["result"] == payload["result"]
+
+    with client.session_transaction() as session:
+        session["guest_favorites"] = [{"symbol": "NVDA", "name": "NVIDIA"}]
+    response = client.get("/news/market-sentiment")
+    assert response.status_code == 200
+    for text in (b"Newest upside", b"Downside driver",
+                 b'data-symbol="NVDA"', b"news.js"):
+        assert text in response.data
+    assert b"General Market News" not in response.data
+    assert b"sentiment-executions" not in response.data
+
+
+def test_market_schedule_is_independent(monkeypatch):
+    monkeypatch.setenv("WIG20_REFRESH_PERIOD", "1D")
+    monkeypatch.setenv("MARKET_SENTIMENT_REFRESH_PERIOD", "1W")
+    monkeypatch.setenv("MARKET_SENTIMENT_REFRESH_WEEKDAY", "friday")
+    monkeypatch.setenv("MARKET_SENTIMENT_REFRESH_TIME", "18:00")
+    schedule = sentiment.RefreshSchedule.from_env("MARKET_SENTIMENT_REFRESH")
+    assert (schedule.period, schedule.weekday, schedule.at.hour) == ("1W", 4, 18)
+
+
+def test_prose_around_fenced_json_is_accepted():
+    assert sentiment._decode_answer('Here is the research:\n```json\n{"positive": [], "negative": []}\n```',
+                                    ("positive", "negative")) == {"positive": [], "negative": []}
+
+
+def test_non_json_answer_reformatted_without_more_searches(tmp_path, monkeypatch):
+    monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
+    monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    calls = []
+    url = "https://example.com/news"
+
+    def search(prompt):
+        calls.append("search")
+        return f"Upside: inflation eased on {date.today()}. Source: {url}", [], [{"url": url}]
+
+    def reformat(prompt):
+        calls.append("chat")
+        assert url in prompt
+        return json.dumps(dict(positive=[dict(date=date.today().isoformat(), headline="Inflation eased",
+                                             impact="May support equities", source_url=url)], negative=[]))
+
+    monkeypatch.setattr(sentiment, "_query_with_web_search", search)
+    monkeypatch.setattr(sentiment, "_query_chat", reformat)
+    sentiment.refresh_market_sentiment({"positive": 5, "negative": 5}, 3)
+    assert calls == ["search", "chat"]
+    assert sentiment.load_market_sentiment()["executions"][0]["status"] == "Success"
+
+
+def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
+    monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    monkeypatch.setattr(sentiment, "_query_with_web_search",
+                        lambda prompt: ("  ", [], [{"url": "https://example.com/news"}]))
+    sentiment.refresh_market_sentiment({"positive": 5, "negative": 5}, 3)
+    execution = sentiment.load_market_sentiment()["executions"][0]
+    assert execution["status"] == "Failed"
+    assert "no final answer" in execution["detail"]

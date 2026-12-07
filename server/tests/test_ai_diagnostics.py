@@ -1,7 +1,34 @@
 import pytest
+from types import SimpleNamespace
 
 from server.diagnostics import diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
 from server.diagnostics import answer_chunks
+from server import session as stats
+
+
+@pytest.mark.parametrize('has_wig20', [True, False])
+def test_diagnostics_lists_sentiment_in_shared_table(client, monkeypatch, tmp_path, has_wig20):
+    path = tmp_path / 'wig20.jsonl'
+    if has_wig20:
+        write_records(path, [{'model': 'wig-model', 'requested_at': '2026-12-05T10:00:00',
+                              'answer': '[]'}])
+    monkeypatch.setattr(stats.wig20, 'DIAGNOSTICS_LOG_FILE', str(path))
+    monkeypatch.setattr(stats, 'load_market_sentiment', lambda: {'executions': [
+        {'model': 'sentiment-model', 'requested_at': '2026-12-06T10:00:00',
+         'status': 'Failed', 'detail': 'No final answer.'},
+    ]})
+    with client.application.test_request_context('/ai-diagnostics'):
+        from flask import g
+        g._login_user = SimpleNamespace(name='Admin', is_authenticated=True, is_admin=lambda: True)
+        html = stats.ai_diagnostics()
+    assert '>Sentiment</th>' in html
+    assert 'sentiment-model' in html
+    assert 'No final answer.' in html
+    if has_wig20:
+        assert html.index('>Sentiment</th>') < html.index('>WIG 20 search</a>')
+        assert 'data-diagnostics-entry' in html
+    else:
+        assert 'No AI executions' not in html
 
 
 def test_answer_chunks_preserve_tickers_and_raw_text():

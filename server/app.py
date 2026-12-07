@@ -18,6 +18,7 @@ from .session import stats_bp, log_activity, clean_old_logs
 from .user import user_bp, login_manager
 from .llm_preferences import load_preferences
 from .wig20 import get_wig20_tickers, start_wig20_scheduler
+from .market_sentiment import start_market_sentiment_scheduler
 
 # FLASK_ENV=production REDIS_URL=redis://localhost:6379/0 python app.py
 # FLASK_ENV=development python app.py
@@ -55,7 +56,7 @@ def create_app(config=None):
     def inject_wig20_tickers():
         # Expose the current WIG20 constituents to all templates (e.g. the
         # Poland dropdown menu in base.html). The ticker list is cached on
-        # disk and refreshed at most once a day; each entry also carries a
+        # disk and refreshed on a schedule; each entry also carries a
         # full company name, matching the chart title.
         tickers = get_wig20_tickers()
         print(f"[inject_wig20_tickers] WIG20 tickers: {tickers}")
@@ -143,7 +144,8 @@ if __name__ == '__main__':
     debug = True       # Change to False for production
     app.debug = debug
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
-        print("Starting WIG20 scheduler")
+        print("Starting schedulers")
         start_wig20_scheduler()
+        start_market_sentiment_scheduler()
 
     app.run(debug=debug)

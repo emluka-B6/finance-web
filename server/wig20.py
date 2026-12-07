@@ -2,21 +2,21 @@
 WIG20 index constituents management.
 
 Queries the current list of WIG20 companies from an LLM (see ``llm.py``),
-caches the result on disk, and refreshes it on a daily schedule. If the LLM or
+caches the result on disk, and refreshes it on a configured schedule. If the LLM or
 the network is unavailable, it falls back to a hardcoded last-known list so the
 table always renders something.
 
 The generic LLM client (providers, models, API key, the web-search query paths)
 lives in ``llm.py`` and the web-search settings/providers it can use in
 ``llm_web.py``; both are reused by other features, while this module keeps only
-what is specific to WIG20 tickers plus the daily refresh scheduler.
+what is specific to WIG20 tickers plus the refresh scheduler.
 
 Configuration (WIG20-specific):
 
     WIG20_REFRESH_ON_START  "1"/"true" to perform an immediate warm-up refresh
                   when the scheduler starts. The scheduler also refreshes on
                   start if the cache is missing or stale (last refreshed on an
-                  earlier day). Defaults to disabled so server restarts during
+                  earlier scheduled occurrence). Defaults to disabled so server restarts during
                   development do not trigger an LLM call.
 """
 import json
@@ -24,7 +24,9 @@ import os
 import re
 import threading
 import time
-from datetime import datetime, timedelta
+from calendar import monthrange
+from dataclasses import dataclass
+from datetime import datetime, time as wall_time, timedelta
 from pathlib import Path
 
 from .diagnostics import diagnostics_lock
@@ -462,14 +464,59 @@ def refresh_wig20_tickers():
     return normalized
 
 
-def _cache_is_stale():
-    """Return True if the cache is missing/empty or was refreshed before today."""
+@dataclass(frozen=True)
+class RefreshSchedule:
+    period: str = "1D"
+    at: wall_time = wall_time(0, 0)
+    weekday: int = 0
+    month_day: int = 1
+
+    @classmethod
+    def from_env(cls, prefix="WIG20_REFRESH"):
+        period = os.environ.get(f"{prefix}_PERIOD", "1D").strip().upper()
+        if period not in ("1D", "1W", "1M"):
+            raise ValueError(f"{prefix}_PERIOD must be 1D, 1W or 1M")
+        at = os.environ.get(f"{prefix}_TIME", "00:00").strip()
+        if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", at):
+            raise ValueError(f"{prefix}_TIME must be HH:MM (00:00–23:59)")
+        weekday, month_day = 0, 1
+        if period == "1W":
+            days = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+            day = os.environ.get(f"{prefix}_WEEKDAY", "monday").strip().lower()
+            if day not in days:
+                raise ValueError(f"{prefix}_WEEKDAY must be a full weekday name")
+            weekday = days.index(day)
+        if period == "1M":
+            day = os.environ.get(f"{prefix}_MONTH_DAY", "1").strip()
+            if not re.fullmatch(r"[0-9]{1,2}", day) or not 1 <= int(day) <= 31:
+                raise ValueError(f"{prefix}_MONTH_DAY must be 1–31")
+            month_day = int(day)
+        return cls(period, wall_time.fromisoformat(at), weekday, month_day)
+
+    def occurrence(self, now, *, upcoming):
+        """Return the next (strictly future) or latest (inclusive) run timestamp."""
+        day = datetime.fromtimestamp(now).date()
+        step = timedelta(days=1 if upcoming else -1)
+        while True:
+            if (self.period == "1D"
+                    or (self.period == "1W" and day.weekday() == self.weekday)
+                    or (self.period == "1M" and day.day == min(
+                        self.month_day, monthrange(day.year, day.month)[1]))):
+                # Naive local datetime uses the host's timezone rules for this date.
+                # fold=0 picks the first occurrence of a repeated wall time.
+                run_at = datetime.combine(day, self.at).timestamp()
+                if (upcoming and run_at > now) or (not upcoming and run_at <= now):
+                    return run_at
+            day += step
+
+
+def _cache_is_stale(schedule=RefreshSchedule()):
+    """Return True if the cache is missing/empty or predates the latest run."""
     cached = _load_cache()
     if not cached or not cached.get("tickers"):
         return True
     updated_at = float(cached.get("updated_at", 0) or 0)
-    last_midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    return updated_at < last_midnight.timestamp()
+    return updated_at < schedule.occurrence(time.time(), upcoming=False)
 
 
 def get_wig20_tickers():
@@ -477,7 +524,7 @@ def get_wig20_tickers():
     Return the current WIG20 ticker list (thread-safe).
 
     Reads the on-disk cache and falls back to the hardcoded last-known list if
-    the cache is missing or empty. Refreshing is handled by the daily scheduler
+    the cache is missing or empty. Refreshing is handled by the scheduler
     (see start_wig20_scheduler), not on the request path.
     """
     cached = _load_cache()
@@ -486,32 +533,14 @@ def get_wig20_tickers():
     return list(DEFAULT_WIG20_TICKERS)
 
 
-def _seconds_until_next_midnight():
-    """Seconds from now until the next local midnight."""
-    now = datetime.now()
-    next_midnight = (now + timedelta(days=1)).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    return (next_midnight - now).total_seconds()
-
-
 def start_wig20_scheduler():
+    """Start the configured scheduler, with a best-effort cache warm-up."""
     global _scheduler_thread
-    """
-    Start a daemon thread that refreshes WIG20 constituents daily at midnight.
-
-    Also performs an immediate best-effort refresh so the cache is warm on
-    first launch without blocking any request. That warm-up refresh runs when
-    WIG20_REFRESH_ON_START is enabled, or when the cache is missing/stale (for
-    example after the process was down over the last midnight). Disabled by
-    default so that server restarts during development don't trigger an LLM
-    call unless the cache is actually missing or from an earlier day.
-    """
     def _run():
         # Initial warm-up refresh (best-effort, non-fatal). Runs when explicitly
         # enabled or when the cache is missing/stale.
         print(f"[wig20] scheduler thread started (refresh on start: {WIG20_REFRESH_ON_START})")
-        if WIG20_REFRESH_ON_START or _cache_is_stale():
+        if WIG20_REFRESH_ON_START or _cache_is_stale(schedule):
             try:
                 with _refresh_lock:
                     refresh_wig20_tickers()
@@ -519,9 +548,10 @@ def start_wig20_scheduler():
                 print(f"[wig20] initial refresh failed: {e}")
 
         while True:
-            seconds = _seconds_until_next_midnight()
-            time.sleep(seconds)
-            print(f"[wig20] refreshing WIG20 tickers at {datetime.now().isoformat()} wait {seconds:.1f}s")
+            run_at = schedule.occurrence(time.time(), upcoming=True)
+            while (remaining := run_at - time.time()) > 0:
+                time.sleep(min(remaining, 60))
+            print(f"[wig20] refreshing WIG20 tickers at {datetime.now().isoformat()}")
             try:
                 with _refresh_lock:
                     refresh_wig20_tickers()
@@ -532,6 +562,7 @@ def start_wig20_scheduler():
         if _scheduler_thread is not None and _scheduler_thread.is_alive():
             print("[wig20] scheduler thread already running; skipping duplicate start")
             return _scheduler_thread
+        schedule = RefreshSchedule.from_env()
         thread = threading.Thread(target=_run, daemon=True, name="wig20-scheduler")
         _scheduler_thread = thread
         thread.start()

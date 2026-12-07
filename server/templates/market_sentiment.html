@@ -1,0 +1,43 @@
+{% extends "news2.html" %}
+{% block title %}Global Markets Sentiment{% endblock %}
+
+{% block dashboard_heading %}
+<div class="app-page-header">
+    <div class="app-page-heading">
+        <h1 class="app-page-title">Global Markets Sentiment</h1>
+        <p class="app-page-subtitle">AI research on recent events that may support or pressure equities worldwide.</p>
+        {% if result %}
+        <p class="news-meta">Last successful research: {{ result.requested_at | replace('T', ' ') }} (server time). Events from {{ result.first }} through {{ result.through }}.</p>
+        {% else %}
+        <p class="news-meta">No successful research has been recorded yet.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block dashboard_research %}
+{% if result %}
+{% for direction, title, badge, color in [('positive', 'Positive factors', '↑ Upside', 'success'), ('negative', 'Negative factors', '↓ Downside', 'danger')] %}
+<section class="card app-panel mb-4 border-start border-{{ color }} border-3" aria-labelledby="sentiment-{{ direction }}">
+    <div class="news-panel-header">
+        <h2 class="section-title" id="sentiment-{{ direction }}">{{ title }}</h2>
+        <span class="badge bg-{{ color }}">{{ badge }}</span>
+    </div>
+    <div class="card-body p-0">
+        <ul class="news-list">
+            {% for factor in result[direction] %}
+            <li class="news-item">
+                <a class="news-link" href="{{ factor.source_url }}" target="_blank" rel="noopener noreferrer">{{ factor.headline }}</a>
+                <time class="news-meta" datetime="{{ factor.date }}">{{ factor.date }}</time>
+                <p class="mb-0">{{ factor.impact }}</p>
+            </li>
+            {% else %}
+            <li class="news-item app-empty-state">No factors to display for this direction.</li>
+            {% endfor %}
+        </ul>
+    </div>
+</section>
+{% endfor %}
+{% endif %}
+
+{% endblock %}

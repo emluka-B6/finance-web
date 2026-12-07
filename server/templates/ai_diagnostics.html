@@ -5,7 +5,7 @@
 <div class="app-page-header">
     <div class="app-page-heading">
         <h1 class="app-page-title">AI Diagnostics</h1>
-        <p class="app-page-subtitle">Review model answers and web sources from WIG 20 searches.</p>
+        <p class="app-page-subtitle">Review WIG 20 searches and global market sentiment executions.</p>
     </div>
 </div>
 <div id="diagnostics-workspace">
@@ -16,12 +16,20 @@
     <section class="col-12 col-xl-7" aria-labelledby="executions-heading">
         <div class="card app-panel">
             <div class="app-panel-header"><h2 class="app-panel-title" id="executions-heading">Executions</h2></div>
-            {% if selected %}
+            {% if executions %}
             <div class="table-responsive">
                 <table class="table align-middle mb-0">
                     <thead><tr><th scope="col">Execution</th><th scope="col">Model</th><th scope="col">Requested at</th><th scope="col">Status</th></tr></thead>
                     <tbody>
-                        {% for key, (_, item) in entries %}
+                        {% for key, item in executions %}
+                        {% if key is none %}
+                        <tr>
+                            <th scope="row">Sentiment</th>
+                            <td>{{ item.model or 'Unknown' }}</td>
+                            <td><time datetime="{{ item.requested_at }}">{{ item.requested_at | replace('T', ' ') }}</time></td>
+                            <td>{{ item.status }}{% if item.detail %}<small class="d-block text-body-secondary">{{ item.detail }}</small>{% endif %}</td>
+                        </tr>
+                        {% else %}
                         {% set status, reason = execution_status(item) %}
                         <tr class="position-relative{% if key == selected %} table-active{% endif %}">
                             <th scope="row">
@@ -33,6 +41,7 @@
                             <td>{% if item.requested_at %}<time datetime="{{ item.requested_at }}">{{ item.requested_at | replace('T', ' ') }}</time>{% else %}Not recorded{% endif %}</td>
                             <td>{{ status }}</td>
                         </tr>
+                        {% endif %}
                         {% endfor %}
                     </tbody>
                 </table>

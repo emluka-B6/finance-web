@@ -81,7 +81,7 @@ LLM_PROVIDERS = {
     "openai": {
         "label": "OpenAI",
         "base_url": "https://api.openai.com/v1",
-        "models": [ "gpt-4o", "gpt-5-mini", "gpt-5", "gpt-5.4-nano", "gpt-5.4-mini", "gpt-5.4"],
+        "models": ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"],
         "api_key_env": "OPENAI_API_KEY",
         "sdk": ("openai", "OpenAI", "openai"),
         "sdk_base_url": True,
@@ -104,7 +104,7 @@ LLM_PROVIDERS = {
     "zai": {
         "label": "Z.ai",
         "base_url": "https://api.z.ai/api/paas/v4",
-        "models": ["glm-4.7-plus", "glm-5", "glm-5.1", "glm-5.2", "glm-5.3-flash", "glm-5.3"],
+        "models": ["glm-5", "glm-5.1", "glm-5.2", "glm-5.3-flash", "glm-5.3"],
         "api_key_env": "ZAI_API_KEY",
         "sdk": ("zai", "ZaiClient", "zai-sdk"),
         "sdk_base_url": False,

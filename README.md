@@ -175,7 +175,38 @@ The chart and favourites interfaces also use JSON endpoints such as `/get_ohlc`,
 | `LLM_WEB_PROVIDER` | `native` | Web-search provider, also selectable on the Settings page. `native` uses OpenAI's own Responses API web-search tool and is only valid with the `openai` LLM provider (DeepSeek and Z.ai have no native tool; the Settings page disables the option and the server rejects the pair). `tavily`, `parallel` and `glm` are external providers the model calls itself through the shared tool-call driver, using the provider's SDK, so they work with any LLM provider. |
 | `LLM_MAX_SEARCHES` | `1` | Search budget for the external providers (tool-call mode): how many times the model may search before it must answer. Also selectable on the Settings page, which accepts 1-10. |
 | `WIG20_DIAGNOSTICS_LOG` | `cache/wig20_diagnostics.jsonl` | Append-only log file (pretty-printed JSON, one record per lookup) where each lookup's status (`requested_at` request timestamp, model, source, cited/visited URLs, JSON errors, repeated tickers, count, format issues) is stored for later statistics. `visited_urls` holds the search sources after de-duplication by hostname and removal of clearly irrelevant domains; `cited_urls` holds only the URLs actually cited in the final answer. |
-| `WIG20_REFRESH_ON_START` | `0` | When set to `1`/`true`, the scheduler performs an immediate warm-up refresh on startup. The scheduler also refreshes on startup if the cache is missing or stale (last refreshed on an earlier day). Disabled by default so server restarts during development don't trigger an LLM call unless the cache is actually missing/stale. |
+| `WIG20_REFRESH_PERIOD` | `1D` | `1D` daily, `1W` weekly, or `1M` monthly. |
+| `WIG20_REFRESH_TIME` | `00:00` | Server-local time in 24-hour `HH:MM` format (`00:00`–`23:59`). |
+| `WIG20_REFRESH_WEEKDAY` | `monday` | Full English weekday name; used only with `1W`. |
+| `WIG20_REFRESH_MONTH_DAY` | `1` | Day `1`–`31`; used only with `1M`. If the day does not exist, run on the last day of that month. |
+| `WIG20_REFRESH_ON_START` | `0` | Set to `1`/`true` to force an immediate refresh on startup. Even with `0`, startup refreshes if the cache is missing or predates the most recent scheduled run. |
+
+For example, set `WIG20_REFRESH_PERIOD=1W`, `WIG20_REFRESH_WEEKDAY=friday`,
+and `WIG20_REFRESH_TIME=18:00` in `.env` to refresh every Friday at 18:00.
+Restart the app after changing the schedule. Times use the app process's local
+timezone, not the browser's. Invalid active settings are rejected at scheduler startup.
+
+### Global Markets Sentiment
+
+Open **News → Markets Sentiment** for the latest successful AI research. The 50 most recent Sentiment executions
+appear alongside WIG 20 searches in the admin-only AI Diagnostics page.
+Research uses the configured LLM and
+web search (`LLM_USE_WEB_SEARCH=1`); opening the page does not run research.
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `MARKET_SENTIMENT_REFRESH_PERIOD` | `1D` | `1D`, `1W`, or `1M`, independent of WIG20. |
+| `MARKET_SENTIMENT_REFRESH_TIME` | `00:00` | Server-local `HH:MM`. |
+| `MARKET_SENTIMENT_REFRESH_WEEKDAY` | `monday` | Full English weekday, used for `1W`. |
+| `MARKET_SENTIMENT_REFRESH_MONTH_DAY` | `1` | Day `1`–`31`, used for `1M`; falls back to the last day in shorter months. |
+| `MARKET_SENTIMENT_REFRESH_ON_START` | `0` | Force a run on every startup when enabled. Otherwise, startup runs if there is no cached report, the latest attempt failed, or the latest successful attempt predates the most recent scheduled slot. |
+| `MARKET_SENTIMENT_MAX_POSITIVE` | `5` | Maximum upside factors, `0`–`5`. |
+| `MARKET_SENTIMENT_MAX_NEGATIVE` | `5` | Maximum downside factors, `0`–`5`. |
+| `MARKET_SENTIMENT_LOOKBACK_DAYS` | `3` | Calendar days including today, `1`–`3`. |
+| `MARKET_SENTIMENT_CACHE_FILE` | `cache/market_sentiment.json` | Last successful result and recent execution history. |
+
+Restart after changing these settings. Like WIG20, the scheduler starts under
+`python -m server.app`; importing the app alone does not start it.
 
 Application data is stored in SQLite. Local database, cache, and session files are intentionally ignored by Git.
 

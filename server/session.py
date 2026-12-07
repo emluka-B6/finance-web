@@ -11,6 +11,7 @@ from sqlalchemy import func
 
 from misc.extensions import db  # your global SQLAlchemy instance
 from . import wig20
+from .market_sentiment import load_market_sentiment
 from .diagnostics import answer_chunks, diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
 
 
@@ -104,7 +105,10 @@ def ai_diagnostics():
     if selected not in entries:
         selected = next(reversed(entries), None)
     record = entries[selected][1] if selected else None
-    return render_template('ai_diagnostics.html', entries=reversed(list(entries.items())),
+    executions = [(key, item) for key, (_, item) in reversed(entries.items())]
+    executions.extend((None, item) for item in load_market_sentiment().get('executions', []))
+    executions.sort(key=lambda row: row[1].get('requested_at') or '', reverse=True)
+    return render_template('ai_diagnostics.html', executions=executions,
                            selected=selected, record=record, hosts=search_hosts(record or {}),
                            csrf_token=token, execution_status=execution_status, answer_chunks=answer_chunks)
 
