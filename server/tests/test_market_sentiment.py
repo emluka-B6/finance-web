@@ -6,6 +6,34 @@ import pytest
 from server import market_sentiment as sentiment
 
 
+def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
+    monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    day = date.today().isoformat()
+    url = "https://example.com/research"
+
+    def answer(headline):
+        return json.dumps({"positive": [{"date": day, "headline": headline,
+                                         "impact": "Potential upside", "source_url": url}], "negative": []})
+
+    old = dict(json.loads(answer("Previous headline")), requested_at=f"{day}T00:00:00",
+               first=day, through=day)
+    sentiment._save({"result": old})
+    monkeypatch.setattr(sentiment, "_query_with_web_search",
+                        lambda prompt: (answer("Latest headline"), [], [{"url": url}]))
+    sentiment.refresh_market_sentiment({"positive": 5, "negative": 5}, 3)
+    assert len(sentiment.load_market_sentiment()["reports"]) == 2
+
+    path = "/news/market-sentiment"
+    latest = client.get(path)
+    assert b"Latest headline" in latest.data
+    assert b"Previous headline" not in latest.data
+    previous = client.get(path, query_string={"report": old["requested_at"]})
+    assert b"Previous headline" in previous.data
+    assert b"Latest headline" not in previous.data
+    assert b"Latest headline" in client.get(path, query_string={"report": "unknown"}).data
+
+
 @pytest.mark.parametrize("status,last_attempt,has_report,expected", [
     ("Failed", 105, True, True),
     ("Failed", 105, False, True),

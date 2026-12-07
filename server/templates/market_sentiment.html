@@ -7,11 +7,26 @@
         <h1 class="app-page-title">Global Markets Sentiment</h1>
         <p class="app-page-subtitle">AI research on recent events that may support or pressure equities worldwide.</p>
         {% if result %}
-        <p class="news-meta">Last successful research: {{ result.requested_at | replace('T', ' ') }} (server time). Events from {{ result.first }} through {{ result.through }}.</p>
+        <p class="news-meta">Showing research from {{ result.requested_at | replace('T', ' ') }} (server time). Events from {{ result.first }} through {{ result.through }}.</p>
         {% else %}
         <p class="news-meta">No successful research has been recorded yet.</p>
         {% endif %}
     </div>
+    {% if reports %}
+    <form method="get" action="{{ url_for('news.market_sentiment') }}" class="app-page-actions">
+        <div>
+            <label class="form-label" for="sentiment-report">Saved analysis (server time)</label>
+            <div class="d-flex gap-2">
+                <select class="form-select" id="sentiment-report" name="report">
+                    {% for key, report in reports.items() %}
+                    <option value="{{ key }}"{% if key == selected_report %} selected{% endif %}>{{ report.requested_at | replace('T', ' ') }}{% if loop.first %} (Latest){% endif %}</option>
+                    {% endfor %}
+                </select>
+                <button class="btn btn-outline-secondary" type="submit">View</button>
+            </div>
+        </div>
+    </form>
+    {% endif %}
 </div>
 {% endblock %}
 

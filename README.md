@@ -188,7 +188,8 @@ timezone, not the browser's. Invalid active settings are rejected at scheduler s
 
 ### Global Markets Sentiment
 
-Open **News → Markets Sentiment** for the latest successful AI research. The 50 most recent Sentiment executions
+for the latest successful AI research. Use **Saved analysis** to view up to
+50 saved successful reports. The 50 most recent Sentiment executions
 appear alongside WIG 20 searches in the admin-only AI Diagnostics page.
 Research uses the configured LLM and
 web search (`LLM_USE_WEB_SEARCH=1`); opening the page does not run research.

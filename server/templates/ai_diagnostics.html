@@ -33,7 +33,7 @@
                         {% set status, reason = execution_status(item) %}
                         <tr class="position-relative{% if key == selected %} table-active{% endif %}">
                             <th scope="row">
-                                <a class="stretched-link" data-diagnostics-entry href="{{ url_for('stats.ai_diagnostics', entry=key) }}"
+                                <a class="stretched-link text-reset text-decoration-none" data-diagnostics-entry href="{{ url_for('stats.ai_diagnostics', entry=key) }}"
                                    {% if key == selected %}aria-current="true"{% endif %}
                                    title="Search the web for the current WIG 20 constituents and return their ticker symbols.">WIG 20 search</a>
                             </th>

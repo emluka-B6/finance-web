@@ -1,9 +1,9 @@
 import feedparser
 import yfinance as yf
-from flask import Blueprint, render_template
+from flask import Blueprint, render_template, request
 from datetime import datetime
 from .favs import get_favorites_or_defaults
-from .market_sentiment import load_market_sentiment
+from .market_sentiment import load_market_sentiment, market_sentiment_report_id, market_sentiment_reports
 from .table import get_company_name
 
 # refering to url from different module is url_for("news.news")
@@ -12,8 +12,13 @@ dashboard_bp = Blueprint("news", __name__)
 
 @dashboard_bp.route("/news/market-sentiment")
 def market_sentiment():
-    payload = load_market_sentiment()
-    return render_template("market_sentiment.html", result=payload.get("result"),
+    reports = {market_sentiment_report_id(report): report
+               for report in market_sentiment_reports(load_market_sentiment())}
+    selected = request.args.get("report")
+    if selected not in reports:
+        selected = next(iter(reports), None)
+    return render_template("market_sentiment.html", result=reports.get(selected),
+                           reports=reports, selected_report=selected,
                            favorites=get_favorites_or_defaults())
 
 def parse_feed(url, limit=5):
