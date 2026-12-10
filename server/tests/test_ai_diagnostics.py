@@ -13,7 +13,7 @@ def test_diagnostics_lists_sentiment_in_shared_table(client, monkeypatch, tmp_pa
         write_records(path, [{'model': 'wig-model', 'requested_at': '2026-12-05T10:00:00',
                               'answer': '[]'}])
     monkeypatch.setattr(stats.wig20, 'DIAGNOSTICS_LOG_FILE', str(path))
-    monkeypatch.setattr(stats, 'load_market_sentiment', lambda: {'executions': [
+    monkeypatch.setattr(stats, 'load_equity_market_drivers', lambda: {'executions': [
         {'model': 'sentiment-model', 'requested_at': '2026-12-06T10:00:00',
          'status': 'Failed', 'detail': 'No final answer.'},
     ]})

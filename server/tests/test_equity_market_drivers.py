@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from server import market_sentiment as sentiment
+from server import equity_market_drivers as sentiment
 
 
 def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
@@ -21,8 +21,8 @@ def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
     sentiment._save({"result": old})
     monkeypatch.setattr(sentiment, "_query_with_web_search",
                         lambda prompt: (answer("Latest headline"), [], [{"url": url}]))
-    sentiment.refresh_market_sentiment({"positive": 5, "negative": 5}, 3)
-    assert len(sentiment.load_market_sentiment()["reports"]) == 2
+    sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
+    assert len(sentiment.load_equity_market_drivers()["reports"]) == 2
 
     path = "/news/market-sentiment"
     latest = client.get(path)
@@ -69,13 +69,13 @@ def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkey
     monkeypatch.setattr(sentiment, "_query_with_web_search",
                         lambda prompt: (json.dumps(answer), [], [{"url": source}]))
     limits = {"positive": 1, "negative": 5}
-    sentiment.refresh_market_sentiment(limits, 3)
-    payload = sentiment.load_market_sentiment()
+    sentiment.refresh_equity_market_drivers(limits, 3)
+    payload = sentiment.load_equity_market_drivers()
     assert [item["headline"] for item in payload["result"]["positive"]] == ["Newest upside"]
     assert [item["headline"] for item in payload["result"]["negative"]] == ["Downside driver"]
     monkeypatch.setattr(sentiment, "_query_with_web_search", lambda prompt: ("", [], []))
-    sentiment.refresh_market_sentiment(limits, 3)
-    assert sentiment.load_market_sentiment()["result"] == payload["result"]
+    sentiment.refresh_equity_market_drivers(limits, 3)
+    assert sentiment.load_equity_market_drivers()["result"] == payload["result"]
 
     with client.session_transaction() as session:
         session["guest_favorites"] = [{"symbol": "NVDA", "name": "NVIDIA"}]
@@ -120,9 +120,9 @@ def test_non_json_answer_reformatted_without_more_searches(tmp_path, monkeypatch
 
     monkeypatch.setattr(sentiment, "_query_with_web_search", search)
     monkeypatch.setattr(sentiment, "_query_chat", reformat)
-    sentiment.refresh_market_sentiment({"positive": 5, "negative": 5}, 3)
+    sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
     assert calls == ["search", "chat"]
-    assert sentiment.load_market_sentiment()["executions"][0]["status"] == "Success"
+    assert sentiment.load_equity_market_drivers()["executions"][0]["status"] == "Success"
 
 
 def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
@@ -130,7 +130,7 @@ def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     monkeypatch.setattr(sentiment, "_query_with_web_search",
                         lambda prompt: ("  ", [], [{"url": "https://example.com/news"}]))
-    sentiment.refresh_market_sentiment({"positive": 5, "negative": 5}, 3)
-    execution = sentiment.load_market_sentiment()["executions"][0]
+    sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
+    execution = sentiment.load_equity_market_drivers()["executions"][0]
     assert execution["status"] == "Failed"
     assert "no final answer" in execution["detail"]

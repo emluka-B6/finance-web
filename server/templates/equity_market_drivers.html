@@ -1,11 +1,11 @@
 {% extends "news2.html" %}
-{% block title %}Global Markets Sentiment{% endblock %}
+{% block title %}Global Equity Market Drivers{% endblock %}
 
 {% block dashboard_heading %}
 <div class="app-page-header">
     <div class="app-page-heading">
-        <h1 class="app-page-title">Global Markets Sentiment</h1>
-        <p class="app-page-subtitle">AI research on recent events that may support or pressure equities worldwide.</p>
+        <h1 class="app-page-title">Global Equity Market Drivers</h1>
+        <p class="app-page-subtitle">AI research on what changed and why it could support or pressure equities worldwide.</p>
         {% if result %}
         <p class="news-meta">Showing research from {{ result.requested_at | replace('T', ' ') }} (server time). Events from {{ result.first }} through {{ result.through }}.</p>
         {% else %}
@@ -13,7 +13,7 @@
         {% endif %}
     </div>
     {% if reports %}
-    <form method="get" action="{{ url_for('news.market_sentiment') }}" class="app-page-actions">
+    <form method="get" action="{{ url_for('news.equity_market_drivers') }}" class="app-page-actions">
         <div>
             <label class="form-label" for="sentiment-report">Saved analysis (server time)</label>
             <div class="d-flex gap-2">

@@ -186,7 +186,7 @@ and `WIG20_REFRESH_TIME=18:00` in `.env` to refresh every Friday at 18:00.
 Restart the app after changing the schedule. Times use the app process's local
 timezone, not the browser's. Invalid active settings are rejected at scheduler startup.
 
-### Global Markets Sentiment
+### Global Equity Market Drivers
 
 for the latest successful AI research. Use **Saved analysis** to view up to
 50 saved successful reports. The 50 most recent Sentiment executions

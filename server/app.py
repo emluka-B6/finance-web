@@ -18,7 +18,7 @@ from .session import stats_bp, log_activity, clean_old_logs
 from .user import user_bp, login_manager
 from .llm_preferences import load_preferences
 from .wig20 import get_wig20_tickers, start_wig20_scheduler
-from .market_sentiment import start_market_sentiment_scheduler
+from .equity_market_drivers import start_equity_market_drivers_scheduler
 
 # FLASK_ENV=production REDIS_URL=redis://localhost:6379/0 python app.py
 # FLASK_ENV=development python app.py
@@ -146,6 +146,6 @@ if __name__ == '__main__':
     if os.environ.get("WERKZEUG_RUN_MAIN") == "true" or not app.debug:
         print("Starting schedulers")
         start_wig20_scheduler()
-        start_market_sentiment_scheduler()
+        start_equity_market_drivers_scheduler()
 
     app.run(debug=debug)
