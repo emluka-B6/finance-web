@@ -4,13 +4,14 @@ import pytest
 from cachelib import FileSystemCache
 
 @pytest.fixture
-def client():
+def client(tmp_path):
     app = create_app({
         "TESTING": True,
         "SQLALCHEMY_BINDS": {"sessions": "sqlite:///:memory:"}, #because ActivityLog has bind
         "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
         "SESSION_TYPE": "cachelib",
         "SECRET_KEY": "test-secret-key",
+        "LLM_PREFERENCES_PATH": tmp_path / "preferences.json",
         "SESSION_CACHELIB": FileSystemCache("./flask_session/.test-session"),
     })
 

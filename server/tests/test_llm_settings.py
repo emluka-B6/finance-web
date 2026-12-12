@@ -73,7 +73,7 @@ def test_settings_save_llm_api_key(client, monkeypatch):
     response = client.post("/settings", data={
         "chart_provider": "chartjs",
         "llm_provider": "openai",
-        "llm_model": "gpt-4o",
+        "llm_model": llm.LLM_PROVIDERS["openai"]["models"][0],
         "llm_api_key": "sk-test-123",
     })
     assert response.status_code == 302

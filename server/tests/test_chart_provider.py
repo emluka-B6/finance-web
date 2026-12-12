@@ -2,6 +2,8 @@ from unittest.mock import patch
 
 import pytest
 
+from server.llm import LLM_PROVIDERS
+
 
 @pytest.mark.parametrize("provider", ["lightweight", "chartjs"])
 @pytest.mark.parametrize("change, expected", [(1.25, b"+1.25%"), (-1.25, b"-1.25%"), (0, b"0.00%")])
@@ -42,7 +44,7 @@ def test_settings_save_selected_provider_and_chart_uses_it(client):
     response = client.post("/settings", data={
         "chart_provider": "lightweight",
         "llm_provider": "openai",
-        "llm_model": "gpt-4o",
+        "llm_model": LLM_PROVIDERS["openai"]["models"][0],
     })
     assert response.status_code == 302
     assert response.headers["Location"].endswith("/settings")
