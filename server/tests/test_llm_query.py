@@ -13,6 +13,8 @@ changes.
 
 import pytest
 
+from llm_research import tool_call
+
 import server.llm as llm
 import server.llm_web as llm_web
 
@@ -42,32 +44,31 @@ def test_query_chat_uses_requests_helper_for_provider_without_sdk(monkeypatch):
     assert captured["messages"] == [{"role": "user", "content": "hi"}]
 
 
-def test_chat_turn_dispatches_to_the_provider_transport(monkeypatch):
-    calls = []
-
-    def fake_sdk(messages, tools=None, tool_choice=None):
-        calls.append("sdk")
-        return {"role": "assistant", "content": "sdk"}
-
-    def fake_requests(messages, tools=None, tool_choice=None):
-        calls.append("requests")
-        return {"role": "assistant", "content": "requests"}
-
-    monkeypatch.setattr(llm, "_chat_turn_sdk_openai", fake_sdk)
-    monkeypatch.setattr(llm, "_chat_turn_sdk_zai", fake_sdk)
-    monkeypatch.setattr(llm, "_chat_turn_requests", fake_requests)
-
-    messages = [{"role": "user", "content": "hi"}]
-
-    monkeypatch.setattr(llm, "_selected_provider", "openai")
-    assert llm._chat_turn(messages) == {"role": "assistant", "content": "sdk"}
-
+def test_chat_turn_forwards_settings_and_tools_to_adapter(monkeypatch):
+    monkeypatch.setenv("LLM_CHAT_BACKEND", "default")
     monkeypatch.setattr(llm, "_selected_provider", "zai")
-    assert llm._chat_turn(messages) == {"role": "assistant", "content": "sdk"}
+    monkeypatch.setattr(llm, "_selected_model", "glm-5")
+    monkeypatch.setattr(llm, "_selected_api_key", "sk-test")
+    messages = [{"role": "user", "content": "hi"}]
+    tools = [{"type": "function", "function": {"name": "search"}}]
 
-    # DeepSeek ships no SDK, so it must fall back to the requests helper.
-    monkeypatch.setattr(llm, "_selected_provider", "deepseek")
-    assert llm._chat_turn(messages) == {"role": "assistant", "content": "requests"}
+    def build_chat(provider, model, api_key, base_url):
+        assert (provider, model, api_key, base_url) == (
+            "zai", "glm-5", "sk-test", llm.get_llm_base_url()
+        )
+
+        def chat(received, *, tools, tool_choice):
+            assert received == messages
+            assert tools == [{"type": "function", "function": {"name": "search"}}]
+            assert tool_choice == "auto"
+            return {"role": "assistant", "content": "sdk"}
+
+        return chat
+
+    monkeypatch.setattr(llm.chat_adapters, "build_chat", build_chat)
+    assert llm._chat_turn(messages, tools=tools, tool_choice="auto") == {
+        "role": "assistant", "content": "sdk"
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -198,7 +199,7 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch)
         return '["PKO.WA"]'
 
     monkeypatch.setattr(llm, "_chat_turn", fake_chat_turn)
-    monkeypatch.setattr(llm.tool_call, "answer_with_tool_call", fake_answer)
+    monkeypatch.setattr(tool_call, "answer_with_tool_call", fake_answer)
 
     content, cited, searched = llm._query_with_web_search("WIG20?")
 
@@ -225,7 +226,7 @@ def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
         seen["max_searches"] = max_searches
         return "ok"
 
-    monkeypatch.setattr(llm.tool_call, "answer_with_tool_call", fake_answer)
+    monkeypatch.setattr(tool_call, "answer_with_tool_call", fake_answer)
 
     llm._query_with_external_web_search("Q?")
 

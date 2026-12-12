@@ -5,6 +5,8 @@ from unittest.mock import Mock
 import pytest
 
 import server.wig20 as wig20
+from llm_research import openai_responses
+
 import server.llm as llm
 
 
@@ -154,8 +156,8 @@ def _responses_payload():
     }
 
 
-def test_extract_urls_splits_cited_and_searched():
-    cited, searched = llm._extract_urls(_responses_payload())
+def test_extract_sources_splits_cited_and_searched():
+    cited, searched = openai_responses.extract_sources(_responses_payload())
     assert [e["url"] for e in cited] == ["https://www.gpw.pl/a"]
     assert [e["url"] for e in searched] == [
         "https://www.gpw.pl/a",
@@ -166,7 +168,7 @@ def test_extract_urls_splits_cited_and_searched():
 
 
 def test_source_entry_extracts_hostname_from_url_when_missing():
-    entry = llm._source_entry({"url": "https://www.Gpw.pl/path", "title": "t"})
+    entry = openai_responses.source_entry({"url": "https://www.Gpw.pl/path", "title": "t"})
     assert entry["hostname"] == "gpw.pl"
     assert entry["url"] == "https://www.Gpw.pl/path"
 

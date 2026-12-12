@@ -7,7 +7,7 @@ feature (not just the WIG20 constituents lookup) can talk to an LLM.
 Provider/model/API-key configuration and every request helper live here: the
 chat turns and the web-search query paths (OpenAI or Z.ai built-in search, or
 an external provider the model drives itself). The HTTP requests are delegated
-to the shared helpers in ``tools`` so the server does not keep a second copy of
+to the shared helpers in ``llm_research`` so the server does not keep a second copy of
 that plumbing, and the web-search *settings* (which providers are offered, how
 they are validated, the search budget) live in ``llm_web.py``, which this module
 reads them from.
@@ -27,29 +27,15 @@ The web-search settings (``LLM_USE_WEB_SEARCH``, ``LLM_WEB_PROVIDER`` and
 """
 import os
 
-# The request helpers are shared with the comparison CLIs in ``tools`` so the
-# server does not keep a second copy of the plumbing; project root is on
-# sys.path at runtime (the app is launched with ``python -m server.app``), so the
-# ``tools`` package import resolves.
-#   * llm_research.common           -- SDK class import with a pip-install hint.
-#   * llm_research.llm_chat         -- OpenAI-compatible chat-completions requests.
-#   * llm_research.llm_responses    -- OpenAI Responses API requests (web search).
-#   * llm_research.openai_responses -- Responses API payload parsing (text, URLs).
-#   * llm_research.web_search       -- external web-search provider registry/binding.
-#   * llm_research.tool_call        -- the model-driven (tool-call) search driver
-#                                  (kept importable here for the tests that
-#                                  patch the shared driver).
-#   * llm_research.grounded_runner  -- the provider-neutral search/tool-call runner.
-#   * llm_research.llm_providers    -- the LLM adapter the runner drives.
-from llm_research import common, glm
 from llm_research import (
+    chat_adapters,
+    glm,
     glm_search,
     grounded_runner,
     llm_chat,
     llm_providers,
     llm_responses,
     openai_responses,
-    tool_call,
     web_search,
 )
 
@@ -69,12 +55,6 @@ from .llm_web import get_llm_max_searches, get_llm_web_provider, set_web_setting
 #   * models             -- the models offered in the Settings page (the first
 #                           is the provider default).
 #   * api_key_env        -- the environment variable carrying the API key.
-#   * sdk                -- ``(module, class, pip-package)`` for the official
-#                           SDK, or ``None`` when the provider ships none and
-#                           chat turns fall back to the shared ``requests``
-#                           helper (DeepSeek).
-#   * sdk_base_url       -- whether the SDK client accepts ``base_url=``
-#                           (OpenAI does; Z.ai's client does not need it).
 #   * native_web_search  -- whether the provider offers a built-in web-search
 #                           tool (drives ``llm_web.validate_web_provider``).
 LLM_PROVIDERS = {
@@ -83,8 +63,6 @@ LLM_PROVIDERS = {
         "base_url": "https://api.openai.com/v1",
         "models": ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"],
         "api_key_env": "OPENAI_API_KEY",
-        "sdk": ("openai", "OpenAI", "openai"),
-        "sdk_base_url": True,
         "native_web_search": True,
     },
     "deepseek": {
@@ -97,8 +75,6 @@ LLM_PROVIDERS = {
         "models": ["deepseek-chat", "deepseek-flash", "deepseek-v4-pro"],
         "api_key_env": "DEEPSEEK_API_KEY",
         # DeepSeek ships no official Python SDK (its API is OpenAI-compatible).
-        "sdk": None,
-        "sdk_base_url": False,
         "native_web_search": False,
     },
     "zai": {
@@ -106,8 +82,6 @@ LLM_PROVIDERS = {
         "base_url": "https://api.z.ai/api/paas/v4",
         "models": ["glm-5", "glm-5.1", "glm-5.2", "glm-5.3-flash", "glm-5.3"],
         "api_key_env": "ZAI_API_KEY",
-        "sdk": ("zai", "ZaiClient", "zai-sdk"),
-        "sdk_base_url": False,
         "native_web_search": True,
     },
 }
@@ -216,59 +190,6 @@ def _require_api_key():
     return api_key
 
 
-def _sdk_chat_turn(entry, messages, tools=None, tool_choice=None):
-    """One chat turn via the provider's official SDK (single shared body).
-
-    Both SDK-backed providers (OpenAI, Z.ai) differ only in the client class and
-    whether it takes ``base_url`` -- both facts live in the provider registry
-    entry. The assistant message is flattened by the shared
-    ``llm_chat.chat_message_dict`` (Z.ai's models cannot be dumped; see
-    ``llm_research.llm_chat``).
-    """
-    module_name, attr_name, package = entry["sdk"]
-    # A RuntimeError (not SystemExit) so a missing SDK degrades the lookup
-    # instead of terminating the scheduler thread or the request.
-    client_class = common.import_sdk_class(module_name, attr_name, package,
-                                           error=RuntimeError)
-    client_kwargs = {"base_url": get_llm_base_url()} if entry["sdk_base_url"] else {}
-    client = client_class(api_key=_require_api_key(), **client_kwargs)
-    return llm_chat.sdk_chat_turn(
-        client, get_llm_model(), messages, tools=tools, tool_choice=tool_choice
-    )
-
-
-def _chat_turn_sdk_openai(messages, tools=None, tool_choice=None):
-    """One OpenAI chat turn via the official ``openai`` SDK."""
-    return _sdk_chat_turn(
-        LLM_PROVIDERS["openai"], messages, tools=tools, tool_choice=tool_choice
-    )
-
-
-def _chat_turn_sdk_zai(messages, tools=None, tool_choice=None):
-    """One Z.ai chat turn via the official ``zai-sdk``."""
-    return _sdk_chat_turn(
-        LLM_PROVIDERS["zai"], messages, tools=tools, tool_choice=tool_choice
-    )
-
-
-def _chat_turn_requests(messages, tools=None, tool_choice=None):
-    """One chat turn via the shared ``requests`` helper.
-
-    DeepSeek ships no official Python SDK, so its turn goes through
-    ``llm_research.llm_chat`` exactly as ``llm_research.deepseek`` does.
-    """
-    return llm_chat.chat_turn(
-        f"{get_llm_base_url().rstrip('/')}/chat/completions",
-        _require_api_key(),
-        get_llm_model(),
-        messages,
-        tools=tools,
-        tool_choice=tool_choice,
-        name="LLM",
-        api_key_name="LLM_API_KEY",
-    )
-
-
 def _chat_turn(messages, tools=None, tool_choice=None):
     """One OpenAI-compatible chat turn, returning the assistant ``message``.
 
@@ -286,11 +207,10 @@ def _chat_turn(messages, tools=None, tool_choice=None):
         return langchain_chat_turn(model, messages, tools=tools, tool_choice=tool_choice)
     if backend != "default":
         raise ValueError("LLM_CHAT_BACKEND must be default or langchain")
-    if provider == "openai":
-        return _chat_turn_sdk_openai(messages, tools=tools, tool_choice=tool_choice)
-    if provider == "zai":
-        return _chat_turn_sdk_zai(messages, tools=tools, tool_choice=tool_choice)
-    return _chat_turn_requests(messages, tools=tools, tool_choice=tool_choice)
+    chat = chat_adapters.build_chat(
+        provider, get_llm_model(), _require_api_key(), get_llm_base_url()
+    )
+    return chat(messages, tools=tools, tool_choice=tool_choice)
 
 
 def _answer_messages(messages):
@@ -338,15 +258,6 @@ def _query_chat(prompt):
 # The web-search settings (which provider, which budget) come from ``llm_web``;
 # these are the requests that use them.
 #
-# The Responses API payload parsing is shared with llm_research.gpt via
-# ``llm_research.openai_responses``; these aliases keep the module's existing
-# ``_extract_urls``/``_source_entry``/``_extract_response_text`` names (used by
-# server/tests/test_wig20.py) working unchanged.
-_extract_urls = openai_responses.extract_sources
-_source_entry = openai_responses.source_entry
-_extract_response_text = openai_responses.extract_response_text
-
-
 class _RecordingBoundProvider(web_search.BoundProvider):
     """A bound provider that records the sources each search returns.
 
