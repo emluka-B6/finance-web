@@ -11,9 +11,12 @@ live in ``llm_web.py``, so each test patches the module that owns the state it
 changes.
 """
 
+from unittest.mock import Mock
+
 import pytest
 
-from llm_research import tool_call
+from llm_research import langchain_adapters, tool_call
+from llm_research.models import LlmAnswer, SearchResponse, SearchResult
 
 import server.llm as llm
 import server.llm_web as llm_web
@@ -23,6 +26,7 @@ import server.llm_web as llm_web
 # Chat turns (SDK where available, requests for DeepSeek)
 # --------------------------------------------------------------------------- #
 def test_query_chat_uses_requests_helper_for_provider_without_sdk(monkeypatch):
+    monkeypatch.setenv("LLM_CHAT_BACKEND", "default")
     monkeypatch.setattr(llm, "_selected_provider", "deepseek")
     monkeypatch.setattr(llm, "_selected_model", "deepseek-chat")
     monkeypatch.setattr(llm, "_selected_api_key", "sk-test")
@@ -42,6 +46,20 @@ def test_query_chat_uses_requests_helper_for_provider_without_sdk(monkeypatch):
     assert captured["api_key"] == "sk-test"
     assert captured["model"] == "deepseek-chat"
     assert captured["messages"] == [{"role": "user", "content": "hi"}]
+
+
+def test_query_chat_uses_langchain_research_builder(monkeypatch):
+    monkeypatch.setenv("LLM_CHAT_BACKEND", "langchain")
+    monkeypatch.setattr(llm, "_selected_provider", "zai")
+    monkeypatch.setattr(llm, "_selected_model", "glm-5")
+    monkeypatch.setattr(llm, "_selected_api_key", "sk-test")
+    builder = Mock()
+    builder.return_value.research.return_value.answer = LlmAnswer(text="LangChain answer")
+    monkeypatch.setattr(langchain_adapters, "build_langchain_research", builder)
+
+    assert llm._query_chat("hi") == "LangChain answer"
+    builder.assert_called_once_with("zai", "glm-5", "sk-test", llm.get_llm_base_url())
+    builder.return_value.research.assert_called_once_with("hi")
 
 
 def test_chat_turn_forwards_settings_and_tools_to_adapter(monkeypatch):
@@ -176,7 +194,8 @@ def test_query_with_web_search_uses_zai_native_tool(monkeypatch):
 # --------------------------------------------------------------------------- #
 # External web search (model-driven tool call through the provider SDK)
 # --------------------------------------------------------------------------- #
-def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch):
+@pytest.mark.parametrize("url", ["https://www.gpw.pl/a", ""])
+def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch, url):
     monkeypatch.setattr(llm, "_selected_provider", "zai")
     monkeypatch.setattr(llm, "_selected_model", "glm-5")
     monkeypatch.setattr(llm_web, "_selected_web_provider", "tavily")
@@ -189,13 +208,14 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch)
         chat_calls.append((messages, tools, tool_choice))
         return {"role": "assistant", "content": "ok"}
 
-    def fake_answer(prompt, chat, provider, max_searches=1):
+    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search):
         seen.update(
             prompt=prompt, chat=chat, provider=provider, max_searches=max_searches
         )
         # The runner passes its adapter's ``chat`` method, which must forward to
         # this module's chat turn (auth/URL/model stay in the server).
         seen["chat_result"] = chat([{"role": "user", "content": "echo"}])
+        on_search(SearchResponse(results=(SearchResult(title="GPW", url=url, text="body"),)))
         return '["PKO.WA"]'
 
     monkeypatch.setattr(llm, "_chat_turn", fake_chat_turn)
@@ -206,7 +226,7 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch)
     assert content == '["PKO.WA"]'
     # An external provider exposes the pages it read but no citations.
     assert cited == []
-    assert searched == []
+    assert searched == ([{"url": url, "title": "GPW", "hostname": "gpw.pl"}] if url else [])
     assert seen["prompt"] == "WIG20?"
     assert seen["chat_result"] == {"role": "assistant", "content": "ok"}
     assert chat_calls == [([{"role": "user", "content": "echo"}], None, None)]
@@ -222,7 +242,7 @@ def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
 
     seen = {}
 
-    def fake_answer(prompt, chat, provider, max_searches=1):
+    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search):
         seen["max_searches"] = max_searches
         return "ok"
 
@@ -245,22 +265,3 @@ def test_validate_web_provider_requires_native_support():
 def test_validate_web_provider_rejects_unknown_name():
     with pytest.raises(ValueError, match="Unknown web search provider"):
         llm_web.validate_web_provider("openai", "bogus")
-
-
-def test_recording_provider_collects_normalized_sources():
-    provider = llm._bind_recording_provider("tavily")
-
-    provider.to_response({
-        "results": [
-            {
-                "title": "GPW",
-                "url": "https://www.gpw.pl/a",
-                "content": "body",
-                "published_date": "2024-01-02",
-            }
-        ]
-    })
-
-    assert provider.sources == [
-        {"url": "https://www.gpw.pl/a", "title": "GPW", "hostname": "gpw.pl"}
-    ]

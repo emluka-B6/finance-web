@@ -248,6 +248,13 @@ def _query_chat(prompt):
     the URL, key and model are the server's own.
     """
     print(f"Querying OpenAI-compatible chat API: {get_llm_base_url()}")
+    if os.getenv("LLM_CHAT_BACKEND", "default") == "langchain":
+        from llm_research.langchain_adapters import build_langchain_research
+
+        client = build_langchain_research(
+            get_llm_provider(), get_llm_model(), _require_api_key(), get_llm_base_url()
+        )
+        return client.research(prompt).answer.text or ""
     message = _chat_turn([{"role": "user", "content": prompt}])
     return message.get("content") or ""
 
@@ -258,38 +265,6 @@ def _query_chat(prompt):
 # The web-search settings (which provider, which budget) come from ``llm_web``;
 # these are the requests that use them.
 #
-class _RecordingBoundProvider(web_search.BoundProvider):
-    """A bound provider that records the sources each search returns.
-
-    ``LlmSearchRunner.tool_call`` returns only the final answer text, but the
-    WIG20 diagnostics also want the pages that were read. Recording them as the
-    provider normalises each search keeps that data without changing the shared
-    runner or driver.
-    """
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.sources = []
-
-    def to_response(self, search_payload):
-        response = super().to_response(search_payload)
-        self.sources.extend(
-            openai_responses.source_entry({"url": result.url, "title": result.title})
-            for result in response.results
-        )
-        if not any(source.get("url") for source in self.sources):
-            raise RuntimeError("web search returned no sources")
-        return response
-
-
-def _bind_recording_provider(web_provider):
-    """Bind ``web_provider`` to the SDK approach, recording the searched sources."""
-    bound = web_search.bind_provider(web_provider, approach="sdk")
-    return _RecordingBoundProvider(
-        bound.provider, approach=bound.approach, options=bound.options
-    )
-
-
 def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=None):
     """Let the model search an external provider itself, then return the answer.
 
@@ -306,7 +281,7 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
     Returns ``(content, cited, searched)``; an external provider exposes the
     pages it read but no citations, so ``cited`` is always empty.
     """
-    provider = _bind_recording_provider(web_provider or get_llm_web_provider())
+    provider = web_search.bind_provider(web_provider or get_llm_web_provider(), approach="sdk")
     if max_searches is None:
         max_searches = get_llm_max_searches()
     print(
@@ -316,7 +291,7 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
     answer = grounded_runner.LlmSearchRunner(
         _llm_provider(), provider
     ).tool_call(prompt, max_searches=max_searches)
-    return answer.text, [], list(provider.sources)
+    return answer.text, [], list(answer.searched_sources)
 
 
 def _query_with_web_search(prompt, *, web_provider=None, max_searches=None):
