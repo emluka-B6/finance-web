@@ -281,15 +281,16 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
     Returns ``(content, cited, searched)``; an external provider exposes the
     pages it read but no citations, so ``cited`` is always empty.
     """
-    provider = web_search.bind_provider(web_provider or get_llm_web_provider(), approach="sdk")
+    bound_web_provider = web_search.bind_provider(web_provider or get_llm_web_provider(), 
+                                                  approach="sdk")
     if max_searches is None:
         max_searches = get_llm_max_searches()
     print(
-        f"Querying {get_llm_model()} with the {provider.name} web_search tool "
-        f"(approach: {provider.approach}, max searches: {max_searches})..."
+        f"Querying {get_llm_model()} with the {bound_web_provider.name} web_search tool "
+        f"(approach: {bound_web_provider.approach}, max searches: {max_searches})..."
     )
     answer = grounded_runner.LlmSearchRunner(
-        _llm_provider(), provider
+        _llm_provider(), bound_web_provider
     ).tool_call(prompt, max_searches=max_searches)
     return answer.text, [], list(answer.searched_sources)
 
