@@ -161,7 +161,7 @@ def set_llm_settings(provider, model, web_provider=None, max_searches=None, *, b
     _selected_model = model
 
 
-def get_llm_api_key():
+def get_llm_api_key() -> str | None:
     """Return the API key (runtime override, or the environment default)."""
     return _selected_api_key or LLM_API_KEY
 
@@ -182,7 +182,7 @@ def set_llm_api_key(api_key):
 # --------------------------------------------------------------------------- #
 # Chat turns (provider SDK where one exists, requests otherwise)
 # --------------------------------------------------------------------------- #
-def _require_api_key():
+def _require_api_key() -> str:
     """Return the configured LLM API key, raising the shared wording if unset."""
     api_key = get_llm_api_key()
     if not api_key:
@@ -321,7 +321,7 @@ def _query_with_zai_native_web_search(prompt):
     """Use the GLM CLI's native tool with the server's selected model and key."""
     data = llm_chat.chat_completions(
         f"{get_llm_base_url().rstrip('/')}/chat/completions",
-        get_llm_api_key(),
+        _require_api_key(),
         get_llm_model(),
         [{"role": "user", "content": prompt}],
         tools=[glm._build_web_search_tool(prompt)],
@@ -349,7 +349,7 @@ def _query_with_openai_native_web_search(prompt):
     # llm_research.llm_responses; only the URL, key and model are the server's own.
     data = llm_responses.responses_completions(
         url,
-        get_llm_api_key(),
+        _require_api_key(),
         get_llm_model(),
         prompt,
         tools=[{"type": "web_search"}],
