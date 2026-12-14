@@ -26,17 +26,18 @@ The web-search settings (``LLM_USE_WEB_SEARCH``, ``LLM_WEB_PROVIDER`` and
 ``LLM_MAX_SEARCHES``) are documented in ``llm_web.py``.
 """
 import os
+from dataclasses import replace
 
 from llm_research import (
     chat_adapters,
     glm,
-    glm_search,
     grounded_runner,
     llm_chat,
     llm_providers,
     llm_responses,
     openai_responses,
     web_search,
+    web_sources,
 )
 
 # The web-search settings: which providers are offered, how a selection is
@@ -213,32 +214,26 @@ def _chat_turn(messages, tools=None, tool_choice=None):
     return chat(messages, tools=tools, tool_choice=tool_choice)
 
 
-def _answer_messages(messages):
-    """Answer pre-built messages through the selected provider's chat turn.
-
-    ``LlmProvider`` requires the callable even though the server only uses the
-    tool-call flow (``LlmSearchRunner.tool_call`` calls ``LlmProvider.chat``);
-    this is its plain, non-tool counterpart.
-    """
-    return _chat_turn(messages).get("content") or ""
-
-
 def _llm_provider():
-    """Bind the selected provider/model behind the shared ``LlmProvider``.
+    """Bind the selected provider for the shared tool-call runner."""
+    backend = os.getenv("LLM_CHAT_BACKEND", "default")
+    if backend not in {"default", "langchain"}:
+        raise ValueError("LLM_CHAT_BACKEND must be default or langchain")
 
-    ``LlmSearchRunner`` drives this adapter, exactly as the ``tools`` wrapper
-    CLIs do. ``name`` is the human-readable provider label; the server never
-    prints the CLI banners that use it (it calls ``tool_call``, not
-    ``print_tool_call``).
-    """
-    provider = get_llm_provider()
-    return llm_providers.LlmProvider(
-        name=LLM_PROVIDERS[provider]["label"],
-        model=get_llm_model(),
-        answer_messages=_answer_messages,
-        chat_turn=_chat_turn,
-        supports_native_search=LLM_PROVIDERS[provider]["native_web_search"],
+    provider = llm_chat.ChatProvider[get_llm_provider().upper()]
+    adapter = (
+        llm_providers.LlmAdapter.REQUESTS
+        if provider is llm_chat.ChatProvider.DEEPSEEK
+        else llm_providers.LlmAdapter.SDK
     )
+    bound = llm_providers.create_llm_provider(
+        provider, adapter, model=get_llm_model(), api_key=_require_api_key()
+    )
+    if backend == "langchain":
+        # The shared factory binds SDK/requests only; retain the app's optional
+        # LangChain chat turn for the tool-call runner.
+        return replace(bound, chat_turn=_chat_turn)
+    return bound
 
 
 def _query_chat(prompt):
@@ -292,7 +287,9 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
     answer = grounded_runner.LlmSearchRunner(
         _llm_provider(), bound_web_provider
     ).tool_call(prompt, max_searches=max_searches)
-    return answer.text, [], list(answer.searched_sources)
+    
+    cited, searched = web_sources.extract_sources(answer, provider="external")
+    return answer.text, cited, searched
 
 
 def _query_with_web_search(prompt, *, web_provider=None, max_searches=None):
@@ -321,20 +318,14 @@ def _query_with_native_web_search(prompt):
 def _query_with_zai_native_web_search(prompt):
     """Use the GLM CLI's native tool with the server's selected model and key."""
     data = llm_chat.chat_completions(
-        f"{get_llm_base_url().rstrip('/')}/chat/completions",
+        llm_chat.ChatProvider.ZAI,
         _require_api_key(),
         get_llm_model(),
         [{"role": "user", "content": prompt}],
         tools=[glm._build_web_search_tool(prompt)],
-        name="Z.ai",
-        api_key_name="LLM_API_KEY",
     )
-    searched = [
-        openai_responses.source_entry(source)
-        for source in glm_search._result_sources(glm_search.chat_search_results(data))
-        if source.get("url")
-    ]
-    return llm_chat.chat_content(data), [], searched
+    cited, searched = web_sources.extract_sources(data, provider="zai")
+    return llm_chat.chat_content(data), cited, searched
 
 
 def _query_with_openai_native_web_search(prompt):
@@ -345,11 +336,7 @@ def _query_with_openai_native_web_search(prompt):
     url = f"{get_llm_base_url().rstrip('/')}/responses"
     print(f"Querying OpenAI Responses API with web search: {url}")
 
-    # The request shape (Bearer auth, the web_search tool, the forcing
-    # tool_choice and the sources include) is shared with llm_research.gpt via
-    # llm_research.llm_responses; only the URL, key and model are the server's own.
     data = llm_responses.responses_completions(
-        url,
         _require_api_key(),
         get_llm_model(),
         prompt,
@@ -358,10 +345,9 @@ def _query_with_openai_native_web_search(prompt):
         tool_choice={"type": "web_search"},
         # Return every source read by the tool, for citation diagnostics.
         include=["web_search_call.action.sources"],
-        name="OpenAI",
-        api_key_name="LLM_API_KEY",
+        base_url=get_llm_base_url(),
     )
-    cited, searched = openai_responses.extract_sources(data)
+    cited, searched = web_sources.extract_sources(data, provider="openai")
     content = openai_responses.extract_response_text(data)
     return content, cited, searched
 

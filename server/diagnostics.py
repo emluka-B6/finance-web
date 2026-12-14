@@ -7,7 +7,7 @@ import tempfile
 from contextlib import contextmanager
 from fcntl import LOCK_EX, flock
 from pathlib import Path
-from urllib.parse import urlsplit
+from llm_research.web_sources import unique_hosts
 
 
 @contextmanager
@@ -89,15 +89,6 @@ def answer_chunks(answer):
 
 
 def search_hosts(record):
-    hosts = set()
-    for field in ('visited_urls', 'cited_urls'):
-        for url in record.get(field) or []:
-            if not isinstance(url, str):
-                continue
-            try:
-                host = urlsplit(url if '://' in url or url.startswith('//') else '//' + url).hostname
-            except ValueError:
-                continue
-            if host:
-                hosts.add(host.lower().removeprefix('www.').rstrip('.'))
-    return sorted(hosts - {''})
+    return unique_hosts(
+        url for field in ('visited_urls', 'cited_urls') for url in record.get(field) or []
+    )
