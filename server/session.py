@@ -11,8 +11,8 @@ from sqlalchemy import func
 
 from misc.extensions import db  # your global SQLAlchemy instance
 from . import wig20
-from .equity_market_drivers import load_equity_market_drivers
-from .diagnostics import answer_chunks, diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
+from .equity_market_drivers import load_equity_market_drivers, remove_sentiment_execution, sentiment_execution_key
+from .diagnostics import VALID_BY_DEFAULT, answer_chunks, diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
 
 
 class ActivityLog(db.Model):
@@ -71,6 +71,15 @@ def ai_diagnostics():
         abort(403)
 
     try:
+        key = request.form.get('entry', '') if is_review else ''
+        if key.startswith('sentiment-'):
+            if request.form.get('action') != 'remove':
+                abort(400)
+            if remove_sentiment_execution(key):
+                flash('Execution removed.', 'success')
+            else:
+                flash('This execution changed. Select it again to review it.', 'warning')
+            return redirect(url_for('stats.ai_diagnostics'), code=303)
         with diagnostics_lock(path):
             records = read_records(path)
             entries = {record_key(i, record): (i, record) for i, record in enumerate(records)}
@@ -101,16 +110,23 @@ def ai_diagnostics():
     except (OSError, ValueError):
         return render_template('ai_diagnostics.html', log_error=True), 503
 
-    selected = request.args.get('entry')
-    if selected not in entries:
-        selected = next(reversed(entries), None)
-    record = entries[selected][1] if selected else None
+    sentiment_entries = {
+        sentiment_execution_key(i, item): item
+        for i, item in enumerate(load_equity_market_drivers().get('executions', []))
+    }
     executions = [(key, item) for key, (_, item) in reversed(entries.items())]
-    executions.extend((None, item) for item in load_equity_market_drivers().get('executions', []))
+    executions.extend(sentiment_entries.items())
     executions.sort(key=lambda row: row[1].get('requested_at') or '', reverse=True)
+    selected = request.args.get('entry')
+    if selected not in entries and selected not in sentiment_entries:
+        selected = executions[0][0] if executions else None
+    record = entries[selected][1] if selected in entries else None
+    sentiment = sentiment_entries.get(selected)
     return render_template('ai_diagnostics.html', executions=executions,
-                           selected=selected, record=record, hosts=search_hosts(record or {}),
-                           csrf_token=token, execution_status=execution_status, answer_chunks=answer_chunks)
+                           selected=selected, record=record, hosts=search_hosts(record or sentiment or {}),
+                           sentiment_entries=sentiment_entries, sentiment=sentiment,
+                           csrf_token=token, execution_status=execution_status, answer_chunks=answer_chunks,
+                           valid_by_default=VALID_BY_DEFAULT)
 
 def get_hours_map(cutoff):
     # Group by HOUR of the day (0–23)

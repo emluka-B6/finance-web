@@ -39,7 +39,7 @@ def test_failed_refresh_keeps_cache_without_plain_chat(
     assert search.call_count == int(enabled)
     plain_chat.assert_not_called()
     assert cache.read_text() == previous
-    assert wig20.get_wig20_tickers() == ["PKN.WA"]
+    assert wig20.get_wig20_tickers() == wig20.DEFAULT_WIG20_TICKERS
 
 
 def test_parse_tickers_plain():
@@ -76,16 +76,29 @@ def test_parse_tickers_prose_without_array_raises_descriptive():
         wig20._parse_tickers("here is some prose with no array")
 
 
-def test_get_wig20_tickers_uses_cache(tmp_path, monkeypatch):
+def test_get_wig20_tickers_uses_only_reviewed_history(tmp_path, monkeypatch):
     monkeypatch.setattr(wig20, "WIG20_CACHE_FILE", str(tmp_path / "cache.json"))
-    tickers = ["AAA.WA", "BBB.WA"]
+    path = tmp_path / "diagnostics.log"
+    monkeypatch.setattr(wig20, "DIAGNOSTICS_LOG_FILE", str(path))
+    older = [f"A{i:02}.WA" for i in range(20)]
+    newer = [f"B{i:02}.WA" for i in range(20)]
+    records = [{"answer": json.dumps(older), "validated": True},
+               {"answer": json.dumps(newer)}]
     with open(tmp_path / "cache.json", "w") as f:
-        json.dump({"tickers": tickers, "updated_at": time.time()}, f)
-    assert wig20.get_wig20_tickers() == tickers
+        json.dump({"tickers": newer, "updated_at": time.time()}, f)
+    path.write_text('\n\n'.join(map(json.dumps, records)))
+    assert wig20.get_wig20_tickers() == older
+    records[-1]["validated"] = True
+    path.write_text('\n\n'.join(map(json.dumps, records)))
+    assert wig20.get_wig20_tickers() == newer
+    path.write_text(json.dumps(records[0]))
+    assert wig20.get_wig20_tickers() == older
+    path.write_text('')
+    assert wig20.get_wig20_tickers() == wig20.DEFAULT_WIG20_TICKERS
 
 
 def test_get_wig20_tickers_falls_back_to_default_when_no_cache(tmp_path, monkeypatch):
-    monkeypatch.setattr(wig20, "WIG20_CACHE_FILE", str(tmp_path / "cache.json"))
+    monkeypatch.setattr(wig20, "DIAGNOSTICS_LOG_FILE", str(tmp_path / "diagnostics.log"))
     assert wig20.get_wig20_tickers() == wig20.DEFAULT_WIG20_TICKERS
 
 

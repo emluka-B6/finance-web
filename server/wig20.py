@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, time as wall_time, timedelta
 from pathlib import Path
 
-from .diagnostics import diagnostics_lock
+from .diagnostics import diagnostics_lock, execution_status, read_records
 
 from .llm import (
     get_llm_api_key,
@@ -425,7 +425,7 @@ def _diff_tickers(previous, current):
 
 
 def refresh_wig20_tickers():
-    """Re-query the LLM, analyze/normalize the result, and update the cache."""
+    """Log a candidate for review and update the scheduler's refresh cache."""
     diag = Wig20Diagnostics(model=get_llm_model())
     try:
         raw = query_wig20_via_llm(diag)
@@ -520,16 +520,24 @@ def _cache_is_stale(schedule=RefreshSchedule()):
 
 
 def get_wig20_tickers():
-    """
-    Return the current WIG20 ticker list (thread-safe).
+    """Serve the newest approved lookup, or the built-in list if none exists."""
+    path = Path(DIAGNOSTICS_LOG_FILE)
+    try:
+        with diagnostics_lock(path):
+            records = read_records(path)
+    except (OSError, ValueError):
+        records = []
 
-    Reads the on-disk cache and falls back to the hardcoded last-known list if
-    the cache is missing or empty. Refreshing is handled by the scheduler
-    (see start_wig20_scheduler), not on the request path.
-    """
-    cached = _load_cache()
-    if cached and cached.get("tickers"):
-        return cached["tickers"]
+    for record in reversed(records):
+        if execution_status(record)[0] != "Validated":
+            continue
+        try:
+            raw = _parse_tickers(record["answer"])
+        except ValueError:
+            continue
+        tickers = _normalize_tickers(raw)
+        if len(raw) == len(tickers) == 20 and all(map(_is_clean_ticker, raw)):
+            return tickers
     return list(DEFAULT_WIG20_TICKERS)
 
 

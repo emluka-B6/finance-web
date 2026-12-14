@@ -9,6 +9,8 @@ from server import equity_market_drivers as sentiment
 def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    monkeypatch.setattr(sentiment, "get_llm_web_provider", lambda: "tavily")
+    monkeypatch.setattr(sentiment, "get_llm_max_searches", lambda: 3)
     day = date.today().isoformat()
     url = "https://example.com/research"
 
@@ -20,7 +22,7 @@ def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
                first=day, through=day)
     sentiment._save({"result": old})
     monkeypatch.setattr(sentiment, "_query_with_web_search",
-                        lambda prompt: (answer("Latest headline"), [], [{"url": url}]))
+                        lambda prompt, **kwargs: (answer("Latest headline"), [], [{"url": url}]))
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
     assert len(sentiment.load_equity_market_drivers()["reports"]) == 2
 
@@ -55,6 +57,8 @@ def test_startup_refreshes_missing_cache():
 def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkeypatch, client):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    monkeypatch.setattr(sentiment, "get_llm_web_provider", lambda: "tavily")
+    monkeypatch.setattr(sentiment, "get_llm_max_searches", lambda: 3)
     today = date.today()
     source = "https://example.com/research"
 
@@ -67,13 +71,22 @@ def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkey
         "negative": [event("Downside driver", 1), event("Invalid source", 0, "javascript:bad")],
     }
     monkeypatch.setattr(sentiment, "_query_with_web_search",
-                        lambda prompt: (json.dumps(answer), [], [{"url": source}]))
+                        lambda prompt, **kwargs: (json.dumps(answer), [], [{"url": source}]))
     limits = {"positive": 1, "negative": 5}
     sentiment.refresh_equity_market_drivers(limits, 3)
     payload = sentiment.load_equity_market_drivers()
     assert [item["headline"] for item in payload["result"]["positive"]] == ["Newest upside"]
     assert [item["headline"] for item in payload["result"]["negative"]] == ["Downside driver"]
-    monkeypatch.setattr(sentiment, "_query_with_web_search", lambda prompt: ("", [], []))
+    execution = payload["executions"][0]
+    assert execution["web_provider"] == "tavily"
+    assert execution["max_searches"] == 3
+    assert execution["visited_urls"] == [source]
+    assert sentiment.remove_sentiment_execution(sentiment.sentiment_execution_key(0, execution))
+    saved = sentiment.load_equity_market_drivers()
+    assert saved["executions"] == []
+    assert saved["reports"] == payload["reports"]
+    assert not sentiment._needs_startup_refresh(saved, latest_slot=payload["last_attempt"])
+    monkeypatch.setattr(sentiment, "_query_with_web_search", lambda prompt, **kwargs: ("", [], []))
     sentiment.refresh_equity_market_drivers(limits, 3)
     assert sentiment.load_equity_market_drivers()["result"] == payload["result"]
 
@@ -108,7 +121,7 @@ def test_non_json_answer_reformatted_without_more_searches(tmp_path, monkeypatch
     calls = []
     url = "https://example.com/news"
 
-    def search(prompt):
+    def search(prompt, **kwargs):
         calls.append("search")
         return f"Upside: inflation eased on {date.today()}. Source: {url}", [], [{"url": url}]
 
@@ -129,7 +142,7 @@ def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     monkeypatch.setattr(sentiment, "_query_with_web_search",
-                        lambda prompt: ("  ", [], [{"url": "https://example.com/news"}]))
+                        lambda prompt, **kwargs: ("  ", [], [{"url": "https://example.com/news"}]))
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
     execution = sentiment.load_equity_market_drivers()["executions"][0]
     assert execution["status"] == "Failed"

@@ -22,26 +22,17 @@
                     <thead><tr><th scope="col">Execution</th><th scope="col">Model</th><th scope="col">Requested at</th><th scope="col">Status</th></tr></thead>
                     <tbody>
                         {% for key, item in executions %}
-                        {% if key is none %}
-                        <tr>
-                            <th scope="row">Sentiment</th>
-                            <td>{{ item.model or 'Unknown' }}</td>
-                            <td><time datetime="{{ item.requested_at }}">{{ item.requested_at | replace('T', ' ') }}</time></td>
-                            <td>{{ item.status }}{% if item.detail %}<small class="d-block text-body-secondary">{{ item.detail }}</small>{% endif %}</td>
-                        </tr>
-                        {% else %}
-                        {% set status, reason = execution_status(item) %}
+                        {% set is_sentiment = key in sentiment_entries %}
                         <tr class="position-relative{% if key == selected %} table-active{% endif %}">
                             <th scope="row">
                                 <a class="stretched-link text-reset text-decoration-none" data-diagnostics-entry href="{{ url_for('stats.ai_diagnostics', entry=key) }}"
                                    {% if key == selected %}aria-current="true"{% endif %}
-                                   title="Search the web for the current WIG 20 constituents and return their ticker symbols.">WIG 20 search</a>
+                                   {% if not is_sentiment %}title="Search the web for the current WIG 20 constituents and return their ticker symbols."{% endif %}>{{ 'Sentiment' if is_sentiment else 'WIG 20 search' }}</a>
                             </th>
                             <td>{{ item.model or 'Unknown' }}</td>
                             <td>{% if item.requested_at %}<time datetime="{{ item.requested_at }}">{{ item.requested_at | replace('T', ' ') }}</time>{% else %}Not recorded{% endif %}</td>
-                            <td>{{ status }}</td>
+                            <td>{{ item.status if is_sentiment else execution_status(item)[0] }}</td>
                         </tr>
-                        {% endif %}
                         {% endfor %}
                     </tbody>
                 </table>
@@ -56,17 +47,24 @@
             <div class="app-panel-header"><h2 class="app-panel-title" id="details-heading">Execution details</h2></div>
             <div class="card-body">
                 {% include "_flash.html" %}
-                {% if record is not none %}
+                {% if sentiment is not none %}
+                <p><strong>{{ sentiment.status }}</strong>{% if valid_by_default.sentiment %} — No manual review required{% endif %}</p>
+                {% elif record is not none %}
                 {% set status, reason = execution_status(record) %}
                 <p><strong>{{ status }}</strong> — {{ reason }}</p>
+                {% endif %}
+                {% set execution = record or sentiment %}
+                {% if execution is not none %}
                 <dl>
                     <dt>Web search provider</dt>
-                    <dd>{{ record.get('web_provider') or 'Not recorded' }}</dd>
+                    <dd>{{ execution.get('web_provider') or 'Not recorded' }}</dd>
                     <dt>Max searches</dt>
-                    <dd>{% if record.get('max_searches') is not none %}{{ record.max_searches }}{% elif record.get('web_provider') == 'native' %}Not set by the app{% else %}Not recorded{% endif %}</dd>
+                    <dd>{% if execution.get('max_searches') is not none %}{{ execution.max_searches }}{% elif execution.get('web_provider') == 'native' %}Not set by the app{% else %}Not recorded{% endif %}</dd>
                 </dl>
                 <h3 class="h6">Answer</h3>
-                {% if status != 'Invalid' %}
+                {% if sentiment is not none %}
+                <p>{{ sentiment.detail or 'No answer was recorded for this execution.' }}</p>
+                {% elif status != 'Invalid' %}
                 <pre class="app-diagnostics-answer">{% for chunk in answer_chunks(record.answer) %}{{ chunk }}{% if not loop.last %}<wbr>{% endif %}{% endfor %}</pre>
                 {% else %}
                 <p class="text-body-secondary">No answer was recorded for this execution.</p>
@@ -79,18 +77,18 @@
                 {% else %}<p class="text-body-secondary">No web search hosts were recorded.</p>{% endif %}
                 {% endif %}
                 <div id="diagnostics-error" class="alert alert-danger mb-2" role="alert" hidden></div>
-                {% if record is not none %}
+                {% if execution is not none %}
                 <form method="post" action="{{ url_for('stats.ai_diagnostics') }}" class="d-flex flex-wrap align-items-center gap-2">
                     <input type="hidden" name="entry" value="{{ selected }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    {% if status == 'Unrevised' %}<button class="btn btn-primary" name="action" value="validate">Validate</button>{% endif %}
+                    {% if record is not none and status == 'Unrevised' %}<button class="btn btn-primary" name="action" value="validate">Validate</button>{% endif %}
                     <details>
                         <summary class="text-danger">Remove entry</summary>
                         <p class="mt-2 mb-2">This permanently removes the execution from the log.</p>
                         <button class="btn btn-danger" name="action" value="remove">Confirm removal</button>
                     </details>
                 </form>
-                {% else %}<p class="mb-0 text-body-secondary">Details will appear here when an execution is available.</p>{% endif %}
+                {% elif sentiment is none %}<p class="mb-0 text-body-secondary">Details will appear here when an execution is available.</p>{% endif %}
             </div>
         </div>
     </section>

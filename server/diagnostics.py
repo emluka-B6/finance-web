@@ -10,6 +10,9 @@ from pathlib import Path
 from llm_research.web_sources import unique_hosts
 
 
+VALID_BY_DEFAULT = {'wig20': False, 'sentiment': True}
+
+
 @contextmanager
 def diagnostics_lock(path):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,6 +62,8 @@ def execution_status(record):
     answer = record.get('answer')
     if not isinstance(answer, str) or not answer.strip():
         return 'Invalid', 'No answer was recorded.'
+    if record.get('errors'):
+        return 'Invalid', 'The lookup reported errors.'
 
     issues = []
     count = record.get('ticker_count')
