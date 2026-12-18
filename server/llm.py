@@ -260,7 +260,7 @@ def _query_chat(prompt):
 # The web-search settings (which provider, which budget) come from ``llm_web``;
 # these are the requests that use them.
 #
-def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=None):
+def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=None, **search_options):
     """Let the model search an external provider itself, then return the answer.
 
     The provider is called through its SDK, and the exchange is orchestrated by
@@ -277,7 +277,7 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
     pages it read but no citations, so ``cited`` is always empty.
     """
     bound_web_provider = web_search.bind_provider(web_provider or get_llm_web_provider(), 
-                                                  approach="sdk")
+                                                  approach="sdk", **search_options)
     if max_searches is None:
         max_searches = get_llm_max_searches()
     print(
@@ -292,7 +292,7 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
     return answer.text, cited, searched
 
 
-def _query_with_web_search(prompt, *, web_provider=None, max_searches=None):
+def _query_with_web_search(prompt, *, web_provider=None, max_searches=None, **search_options):
     """Web-search the prompt and return ``(content, cited, searched)``.
 
     Dispatches on the web provider chosen in the Settings page: ``native`` uses
@@ -303,7 +303,9 @@ def _query_with_web_search(prompt, *, web_provider=None, max_searches=None):
     web_provider = web_provider or get_llm_web_provider()
     if web_provider == "native":
         return _query_with_native_web_search(prompt)
-    return _query_with_external_web_search(prompt, web_provider=web_provider, max_searches=max_searches)
+    return _query_with_external_web_search(
+        prompt, web_provider=web_provider, max_searches=max_searches, **search_options
+    )
 
 
 def _query_with_native_web_search(prompt):

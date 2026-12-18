@@ -6,6 +6,43 @@ import pytest
 from server import equity_market_drivers as sentiment
 
 
+def test_minimum_targets_default_and_validate_against_maximum(monkeypatch):
+    monkeypatch.delenv("MARKET_SENTIMENT_MIN_POSITIVE", raising=False)
+    monkeypatch.delenv("MARKET_SENTIMENT_MIN_NEGATIVE", raising=False)
+    limits = {"positive": 5, "negative": 1}
+    assert sentiment._minimums(limits) == {"positive": 2, "negative": 1}
+    monkeypatch.setenv("MARKET_SENTIMENT_MIN_POSITIVE", "3")
+    assert sentiment._minimums(limits)["positive"] == 3
+    monkeypatch.setenv("MARKET_SENTIMENT_MIN_NEGATIVE", "2")
+    with pytest.raises(ValueError, match="MARKET_SENTIMENT_MIN_NEGATIVE"):
+        sentiment._minimums(limits)
+
+
+def test_parallel_research_prompt_and_freshness(monkeypatch, tmp_path):
+    monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
+    monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    monkeypatch.setattr(sentiment, "get_llm_web_provider", lambda: "parallel")
+    monkeypatch.setattr(sentiment, "get_llm_max_searches", lambda: 1)
+    calls = []
+
+    def search(prompt, **kwargs):
+        calls.append((prompt, kwargs))
+        return '{"positive": [], "negative": []}', [], [{"url": "https://example.com/news"}]
+
+    monkeypatch.setattr(sentiment, "_query_with_web_search", search)
+    sentiment.refresh_equity_market_drivers(
+        {"positive": 5, "negative": 4}, 3, minimums={"positive": 2, "negative": 3}
+    )
+    (prompt, options), = calls
+    payload = sentiment.load_equity_market_drivers()
+    assert options == dict(web_provider="parallel", max_searches=1,
+                           after_date=payload["result"]["first"], live=True)
+    assert "External web search budget" not in prompt
+    assert "broad discovery" in prompt
+    assert "2–5 positive" in prompt and "3–4 negative" in prompt
+    assert "positive: 0/2, negative: 0/3" in payload["executions"][0]["detail"]
+
+
 def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)

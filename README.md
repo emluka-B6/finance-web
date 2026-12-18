@@ -203,6 +203,13 @@ web search (`LLM_USE_WEB_SEARCH=1`); opening the page does not run research.
 | `MARKET_SENTIMENT_REFRESH_ON_START` | `0` | Force a run on every startup when enabled. Otherwise, startup runs if there is no cached report, the latest attempt failed, or the latest successful attempt predates the most recent scheduled slot. |
 | `MARKET_SENTIMENT_MAX_POSITIVE` | `5` | Maximum upside factors, `0`–`5`. |
 | `MARKET_SENTIMENT_MAX_NEGATIVE` | `5` | Maximum downside factors, `0`–`5`. |
+| `MARKET_SENTIMENT_MIN_POSITIVE` | `2` | Upside research target, `0` through the configured maximum. |
+| `MARKET_SENTIMENT_MIN_NEGATIVE` | `2` | Downside research target, `0` through the configured maximum. |
+
+Unset minimums are capped at their corresponding maximum. Reports can fall short
+when there is not enough verified evidence; diagnostics record the shortfall.
+Market sentiment searches using Parallel apply a publication-date lower bound
+from the report window and request live freshness. The report still checks event dates separately.
 | `MARKET_SENTIMENT_LOOKBACK_DAYS` | `3` | Calendar days including today, `1`–`3`. |
 | `MARKET_SENTIMENT_CACHE_FILE` | `cache/market_sentiment.json` | Last successful result and recent execution history. |
 
