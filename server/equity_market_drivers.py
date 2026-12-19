@@ -192,6 +192,9 @@ def _research_factors(first, today, limits, minimums, execution):
     execution["max_searches"] = max_searches
     prompt = _research_prompt(first, today, limits, minimums)
     options = {"after_date": first.isoformat(), "live": True} if provider == "parallel" else {}
+    if provider == "tavily":
+        # Tavily has no two- or three-day time_range; use the next wider window.
+        options["time_range"] = "day" if first == today else "week"
     content, cited, searched = _query_with_web_search(
         prompt, web_provider=provider, max_searches=max_searches, **options
     )
