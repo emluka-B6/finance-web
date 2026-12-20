@@ -29,6 +29,7 @@ import os
 from dataclasses import replace
 
 from llm_research import (
+    _tool_call,
     chat_adapters,
     glm,
     grounded_runner,
@@ -208,6 +209,9 @@ def _chat_turn(messages, tools=None, tool_choice=None):
         return langchain_chat_turn(model, messages, tools=tools, tool_choice=tool_choice)
     if backend != "default":
         raise ValueError("LLM_CHAT_BACKEND must be default or langchain")
+    if provider == "deepseek":
+        # Use the same provider-bound Requests path as external web search.
+        return _llm_provider().chat_turn(messages, tools=tools, tool_choice=tool_choice)
     chat = chat_adapters.build_chat(
         provider, get_llm_model(), _require_api_key(), get_llm_base_url()
     )
@@ -260,7 +264,8 @@ def _query_chat(prompt):
 # The web-search settings (which provider, which budget) come from ``llm_web``;
 # these are the requests that use them.
 #
-def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=None, **search_options):
+def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=None,
+                                    include_source_text=False, **search_options):
     """Let the model search an external provider itself, then return the answer.
 
     The provider is called through its SDK, and the exchange is orchestrated by
@@ -284,6 +289,20 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
         f"Querying {get_llm_model()} with the {bound_web_provider.name} web_search tool "
         f"(approach: {bound_web_provider.approach}, max searches: {max_searches})..."
     )
+    if include_source_text:
+        provider = _llm_provider()
+        searched = []
+
+        def record(response):
+            searched.extend(dict(url=result.url, title=result.title, text=result.text)
+                            for result in response.results if result.url)
+
+        content = _tool_call.answer_with_tool_call(
+            prompt, provider.chat_turn, bound_web_provider,
+            max_searches=max_searches, on_search=record,
+        )
+        return content, [], searched
+
     answer = grounded_runner.LlmSearchRunner(
         _llm_provider(), bound_web_provider
     ).tool_call(prompt, max_searches=max_searches)

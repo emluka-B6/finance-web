@@ -6,6 +6,15 @@ import pytest
 from server import equity_market_drivers as sentiment
 
 
+@pytest.fixture
+def accept_evidence(monkeypatch):
+    def verify(prompt):
+        checks = json.loads(prompt.split("\n", 1)[1])
+        return json.dumps({check["index"]: check["passages"][0] for check in checks})
+
+    monkeypatch.setattr(sentiment, "_query_chat", verify)
+
+
 def test_minimum_targets_default_and_validate_against_maximum(monkeypatch):
     monkeypatch.delenv("MARKET_SENTIMENT_MIN_POSITIVE", raising=False)
     monkeypatch.delenv("MARKET_SENTIMENT_MIN_NEGATIVE", raising=False)
@@ -33,7 +42,7 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, provider, lookback
 
     def search(prompt, **kwargs):
         calls.append((prompt, kwargs))
-        return '{"positive": [], "negative": []}', [], [{"url": "https://example.com/news"}]
+        return '{"positive": [], "negative": []}', [], [{"url": "https://example.com/news", "text": "News"}]
 
     monkeypatch.setattr(sentiment, "_query_with_web_search", search)
     sentiment.refresh_equity_market_drivers(
@@ -41,7 +50,7 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, provider, lookback
     )
     (prompt, options), = calls
     payload = sentiment.load_equity_market_drivers()
-    expected = dict(web_provider=provider, max_searches=1)
+    expected = dict(web_provider=provider, max_searches=1, include_source_text=True)
     if provider == "parallel":
         expected.update(after_date=payload["result"]["first"], live=True)
     else:
@@ -53,7 +62,7 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, provider, lookback
     assert "positive: 0/2, negative: 0/3" in payload["executions"][0]["detail"]
 
 
-def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
+def test_previous_report_can_be_selected(client, tmp_path, monkeypatch, accept_evidence):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     monkeypatch.setattr(sentiment, "get_llm_web_provider", lambda: "tavily")
@@ -69,7 +78,8 @@ def test_previous_report_can_be_selected(client, tmp_path, monkeypatch):
                first=day, through=day)
     sentiment._save({"result": old})
     monkeypatch.setattr(sentiment, "_query_with_web_search",
-                        lambda prompt, **kwargs: (answer("Latest headline"), [], [{"url": url}]))
+                        lambda prompt, **kwargs: (answer("Latest headline"), [],
+                                                  [{"url": url, "text": f"Latest headline on {day}"}]))
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
     assert len(sentiment.load_equity_market_drivers()["reports"]) == 2
 
@@ -101,7 +111,8 @@ def test_startup_refreshes_missing_cache():
     assert sentiment._needs_startup_refresh({}, latest_slot=100)
 
 
-def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkeypatch, client):
+def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkeypatch, client,
+                                                             accept_evidence):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     monkeypatch.setattr(sentiment, "get_llm_web_provider", lambda: "tavily")
@@ -118,7 +129,8 @@ def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkey
         "negative": [event("Downside driver", 1), event("Invalid source", 0, "javascript:bad")],
     }
     monkeypatch.setattr(sentiment, "_query_with_web_search",
-                        lambda prompt, **kwargs: (json.dumps(answer), [], [{"url": source}]))
+                        lambda prompt, **kwargs: (json.dumps(answer), [],
+                                                  [{"url": source, "text": json.dumps(answer)}]))
     limits = {"positive": 1, "negative": 5}
     sentiment.refresh_equity_market_drivers(limits, 3)
     payload = sentiment.load_equity_market_drivers()
@@ -133,9 +145,13 @@ def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkey
     assert saved["executions"] == []
     assert saved["reports"] == payload["reports"]
     assert not sentiment._needs_startup_refresh(saved, latest_slot=payload["last_attempt"])
-    monkeypatch.setattr(sentiment, "_query_with_web_search", lambda prompt, **kwargs: ("", [], []))
+    monkeypatch.setattr(sentiment, "_query_with_web_search",
+                        lambda prompt, **kwargs: (json.dumps(answer), [], [{"url": source}]))
     sentiment.refresh_equity_market_drivers(limits, 3)
     assert sentiment.load_equity_market_drivers()["result"] == payload["result"]
+    failed = sentiment.load_equity_market_drivers()["executions"][0]
+    assert failed["status"] == "Failed"
+    assert failed["verification"][0]["status"] == "missing source text"
 
     with client.session_transaction() as session:
         session["guest_favorites"] = [{"symbol": "NVDA", "name": "NVIDIA"}]
@@ -170,9 +186,13 @@ def test_non_json_answer_reformatted_without_more_searches(tmp_path, monkeypatch
 
     def search(prompt, **kwargs):
         calls.append("search")
-        return f"Upside: inflation eased on {date.today()}. Source: {url}", [], [{"url": url}]
+        text = f"Inflation eased on {date.today()}."
+        return f"Upside: {text} Source: {url}", [], [{"url": url, "text": text}]
 
     def reformat(prompt):
+        if prompt.startswith("Verify"):
+            calls.append("verify")
+            return json.dumps({"0": f"Inflation eased on {date.today()}."})
         calls.append("chat")
         assert url in prompt
         return json.dumps(dict(positive=[dict(date=date.today().isoformat(), headline="Inflation eased",
@@ -181,7 +201,7 @@ def test_non_json_answer_reformatted_without_more_searches(tmp_path, monkeypatch
     monkeypatch.setattr(sentiment, "_query_with_web_search", search)
     monkeypatch.setattr(sentiment, "_query_chat", reformat)
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
-    assert calls == ["search", "chat"]
+    assert calls == ["search", "chat", "verify"]
     assert sentiment.load_equity_market_drivers()["executions"][0]["status"] == "Success"
 
 
@@ -194,3 +214,40 @@ def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
     execution = sentiment.load_equity_market_drivers()["executions"][0]
     assert execution["status"] == "Failed"
     assert "no final answer" in execution["detail"]
+
+
+def test_response_archive_retains_three_runs_and_failed_repair(tmp_path, monkeypatch):
+    cache = tmp_path / "sentiment.json"
+    monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(cache))
+    monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
+    monkeypatch.setattr(sentiment, "_query_with_web_search",
+                        lambda *args, **kwargs: ("Research prose", [], [{"url": "https://example.com"}]))
+    monkeypatch.setattr(sentiment, "_query_chat", lambda prompt: "null")
+    for _ in range(4):
+        sentiment.refresh_equity_market_drivers({"positive": 1, "negative": 1}, 3)
+    payload = sentiment.load_equity_market_drivers()
+    assert len(payload["executions"]) == 4
+    files = list(tmp_path.joinpath("sentiment.responses").glob("*.json"))
+    assert len(files) == 3
+    latest = payload["executions"][0]
+    archive = next(path for path in files if str(path) == latest["response_file"])
+    assert json.loads(archive.read_text()) == {
+        "requested_at": latest["requested_at"],
+        "response": {"research": "Research prose", "repair": "null"},
+    }
+    assert latest["status"] == "Failed"
+    assert "responses" not in latest
+
+
+def test_evidence_gate_checks_quote_provenance_and_filters_unsupported_events(monkeypatch):
+    first = dict(headline="Inflation eased", date="2026-12-18", source_url="https://example.com/a")
+    second = dict(first, headline="Rates fell", source_url="https://example.com/b")
+    third = dict(first, headline="Invented event")
+    quote = "Inflation eased on 2026-12-18."
+    sources = {first["source_url"]: [quote], second["source_url"]: ["Rates held steady."]}
+    monkeypatch.setattr(sentiment, "_query_chat", lambda prompt: json.dumps({"0": quote, "1": quote}))
+    execution = {}
+    assert sentiment._verify_factors({"positive": [first, second, third], "negative": []},
+                                     sources, execution) == {"positive": [first], "negative": []}
+    assert execution["verification"][0]["passage"] == quote
+    assert all(item["status"] != "verified" for item in execution["verification"][1:])
