@@ -221,20 +221,19 @@ def test_response_archive_retains_three_runs_and_failed_repair(tmp_path, monkeyp
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(cache))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     monkeypatch.setattr(sentiment, "_query_with_web_search",
-                        lambda *args, **kwargs: ("Research prose", [], [{"url": "https://example.com"}]))
+                        lambda *args, **kwargs: ("Research prose\n\nMore prose\n", [],
+                                                 [{"url": "https://example.com"}]))
     monkeypatch.setattr(sentiment, "_query_chat", lambda prompt: "null")
     for _ in range(4):
         sentiment.refresh_equity_market_drivers({"positive": 1, "negative": 1}, 3)
     payload = sentiment.load_equity_market_drivers()
     assert len(payload["executions"]) == 4
-    files = list(tmp_path.joinpath("sentiment.responses").glob("*.json"))
-    assert len(files) == 3
+    directory = tmp_path / "sentiment.responses"
+    assert len(list(directory.glob("research_*.txt"))) == 3
+    assert len(list(directory.glob("repair_*.json"))) == 3
     latest = payload["executions"][0]
-    archive = next(path for path in files if str(path) == latest["response_file"])
-    assert json.loads(archive.read_text()) == {
-        "requested_at": latest["requested_at"],
-        "response": {"research": "Research prose", "repair": "null"},
-    }
+    assert (directory / latest["response_files"]["research"]).read_text() == "Research prose\n\nMore prose\n"
+    assert json.loads((directory / latest["response_files"]["repair"]).read_text()) is None
     assert latest["status"] == "Failed"
     assert "responses" not in latest
 
@@ -251,3 +250,18 @@ def test_evidence_gate_checks_quote_provenance_and_filters_unsupported_events(mo
                                      sources, execution) == {"positive": [first], "negative": []}
     assert execution["verification"][0]["passage"] == quote
     assert all(item["status"] != "verified" for item in execution["verification"][1:])
+
+
+def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
+    original = "https://example.com/original"
+    alternate = "https://example.com/alternate"
+    event = dict(headline="Japan raises rates", date="2026-12-18", source_url=original)
+    quote = "Japan raises rates on December 18, 2026."
+    monkeypatch.setattr(sentiment, "_query_chat", lambda prompt: json.dumps({
+        "0": {"source_url": alternate, "quote": quote},
+    }))
+    execution = {}
+    result = sentiment._verify_factors({"positive": [], "negative": [event]},
+                                       {original: ["No details."], alternate: [quote]}, execution)
+    assert result["negative"] == [dict(event, source_url=alternate)]
+    assert execution["verification"][0]["source_url"] == original
