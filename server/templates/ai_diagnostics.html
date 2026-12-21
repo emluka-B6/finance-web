@@ -64,6 +64,14 @@
                 <h3 class="h6">Answer</h3>
                 {% if sentiment is not none %}
                 <p>{{ sentiment.detail or 'No answer was recorded for this execution.' }}</p>
+                {% if sentiment.get('response_files') %}
+                <h3 class="h6">Response archives</h3>
+                <ul>
+                    {% for stage, path in sentiment.response_files.items() %}
+                    <li>{{ stage | capitalize }}: <code class="text-break">{{ path }}</code></li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
                 {% elif status != 'Invalid' %}
                 <pre class="app-diagnostics-answer">{% for chunk in answer_chunks(record.answer) %}{{ chunk }}{% if not loop.last %}<wbr>{% endif %}{% endfor %}</pre>
                 {% else %}

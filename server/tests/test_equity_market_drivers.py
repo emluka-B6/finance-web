@@ -178,7 +178,7 @@ def test_prose_around_fenced_json_is_accepted():
                                     ("positive", "negative")) == {"positive": [], "negative": []}
 
 
-def test_non_json_answer_reformatted_without_more_searches(tmp_path, monkeypatch):
+def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     calls = []
@@ -187,22 +187,26 @@ def test_non_json_answer_reformatted_without_more_searches(tmp_path, monkeypatch
     def search(prompt, **kwargs):
         calls.append("search")
         text = f"Inflation eased on {date.today()}."
-        return f"Upside: {text} Source: {url}", [], [{"url": url, "text": text}]
+        answer = json.dumps(dict(positive=[dict(date=date.today().isoformat(), headline="Inflation eased",
+                                                impact="May support equities", source_url=url)], negative=[]))
+        return answer, [], [{"url": url, "text": text}]
 
-    def reformat(prompt):
-        if prompt.startswith("Verify"):
-            calls.append("verify")
-            return json.dumps({"0": f"Inflation eased on {date.today()}."})
-        calls.append("chat")
-        assert url in prompt
-        return json.dumps(dict(positive=[dict(date=date.today().isoformat(), headline="Inflation eased",
-                                             impact="May support equities", source_url=url)], negative=[]))
+    def verify(prompt):
+        assert prompt.startswith("Verify")
+        calls.append("verify")
+        return "not JSON"
 
     monkeypatch.setattr(sentiment, "_query_with_web_search", search)
-    monkeypatch.setattr(sentiment, "_query_chat", reformat)
+    monkeypatch.setattr(sentiment, "_query_chat", verify)
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
-    assert calls == ["search", "chat", "verify"]
-    assert sentiment.load_equity_market_drivers()["executions"][0]["status"] == "Success"
+    assert calls == ["search", "verify"]
+    execution = sentiment.load_equity_market_drivers()["executions"][0]
+    assert execution["status"] == "Failed"
+    assert execution["detail"].startswith("Verification failed:")
+    assert execution["candidate_count"] == 1
+    files = execution["response_files"]
+    assert json.loads((tmp_path / files["research"]).read_text())["positive"]
+    assert (tmp_path / files["verification"]).read_text() == "not JSON"
 
 
 def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
@@ -216,24 +220,28 @@ def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
     assert "no final answer" in execution["detail"]
 
 
-def test_response_archive_retains_three_runs_and_failed_repair(tmp_path, monkeypatch):
+def test_response_archive_retains_three_runs_without_repair(tmp_path, monkeypatch):
     cache = tmp_path / "sentiment.json"
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(cache))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     monkeypatch.setattr(sentiment, "_query_with_web_search",
                         lambda *args, **kwargs: ("Research prose\n\nMore prose\n", [],
                                                  [{"url": "https://example.com"}]))
-    monkeypatch.setattr(sentiment, "_query_chat", lambda prompt: "null")
+    def unexpected_chat(prompt):
+        raise AssertionError("Malformed research must not trigger another model call")
+
+    monkeypatch.setattr(sentiment, "_query_chat", unexpected_chat)
     for _ in range(4):
         sentiment.refresh_equity_market_drivers({"positive": 1, "negative": 1}, 3)
     payload = sentiment.load_equity_market_drivers()
     assert len(payload["executions"]) == 4
     directory = tmp_path / "sentiment.responses"
     assert len(list(directory.glob("research_*.txt"))) == 3
-    assert len(list(directory.glob("repair_*.json"))) == 3
     latest = payload["executions"][0]
+    assert set(latest["response_files"]) == {"research"}
     assert (directory / latest["response_files"]["research"]).read_text() == "Research prose\n\nMore prose\n"
-    assert json.loads((directory / latest["response_files"]["repair"]).read_text()) is None
+    assert latest["detail"].startswith("Research failed:")
+    assert "Verification was not run" in latest["detail"]
     assert latest["status"] == "Failed"
     assert "responses" not in latest
 
