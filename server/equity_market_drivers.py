@@ -37,9 +37,14 @@ def _save(payload):
     _write_json(_cache_path(), payload)
 
 
-def _archive_responses(directory, run, responses):
+def _archive_responses(directory, run, responses, verification=None):
     files = {}
     for stage, reply in responses.items():
+        if stage == "verification_raw":
+            path = directory / f"{stage}_{run}.txt"
+            _write_text(path, lambda handle: handle.write(reply or ""))
+            files[stage] = str(path)
+            continue
         try:
             payload = json.loads(reply)
         except (TypeError, ValueError):
@@ -49,9 +54,22 @@ def _archive_responses(directory, run, responses):
             path = directory / f"{stage}_{run}.json"
             _write_json(path, payload)
         files[stage] = str(path)
+    if verification is not None:
+        path = directory / f"verification_{run}.json"
+        grouped = {"positive": [], "negative": []}
+        for item in verification:
+            grouped[item["direction"]].append(dict(
+                headline=item["headline"], event_date=item["date"], status=item["status"],
+                original_source_url=item["source_url"],
+                verified_source_url=item.get("verified_source_url"),
+                evidence_quote=item.get("passage"),
+            ))
+        _write_json(path, grouped)
+        files["verification"] = str(path)
     groups = {}
     for path in directory.iterdir():
-        stage, _, key = path.stem.partition("_")
+        stem = path.stem.removeprefix("verification_raw_")
+        stage, _, key = path.stem.partition("_") if stem == path.stem else ("verification", "_", stem)
         if stage in {"research", "repair", "verification"} and path.suffix in {".json", ".txt"}:
             groups.setdefault(key, []).append(path)
     for key in sorted(groups, reverse=True)[3:]:
@@ -179,7 +197,7 @@ def _request_verification(checks, responses):
                       for index, (_, item, passages, alternatives, _) in enumerate(checks)])
     )
     if responses is not None:
-        responses["verification"] = response
+        responses["verification_raw"] = response
     try:
         verdicts = json.loads(response or "")
     except (TypeError, ValueError):
@@ -211,7 +229,12 @@ def _verify_factors(factors, sources, execution, responses=None):
     diagnostics = execution["verification"] = []
     checks = _build_verification_checks(factors, sources, diagnostics)
     if checks:
-        verdicts = _request_verification(checks, responses)
+        try:
+            verdicts = _request_verification(checks, responses)
+        except EvidenceError:
+            for _, _, _, _, diagnostic in checks:
+                diagnostic["status"] = "invalid verifier response"
+            raise
         _apply_verification(checks, verdicts, verified)
     if not any(verified.values()):
         if diagnostics:
@@ -398,7 +421,9 @@ def refresh_equity_market_drivers(limits, lookback, *, minimums=None):
             try:
                 directory = _cache_path().with_suffix(".responses")
                 run = f"{now:%Y-%m-%d-T%H-%M-%S-%f}-{uuid4().hex[:8]}"
-                execution["response_files"] = _archive_responses(directory, run, responses)
+                execution["response_files"] = _archive_responses(
+                    directory, run, responses, execution.get("verification"),
+                )
             except OSError:
                 _logger.warning("Could not archive market driver responses", exc_info=True)
         payload = load_equity_market_drivers()

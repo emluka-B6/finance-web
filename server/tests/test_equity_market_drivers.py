@@ -206,7 +206,34 @@ def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
     assert execution["candidate_count"] == 1
     files = execution["response_files"]
     assert json.loads((tmp_path / files["research"]).read_text())["positive"]
-    assert (tmp_path / files["verification"]).read_text() == "not JSON"
+    assert (tmp_path / files["verification_raw"]).read_text() == "not JSON"
+    assert json.loads((tmp_path / files["verification"]).read_text()) == {
+        "positive": [{"headline": "Inflation eased", "event_date": date.today().isoformat(),
+                      "status": "invalid verifier response", "original_source_url": url,
+                      "verified_source_url": None, "evidence_quote": None}],
+        "negative": [],
+    }
+
+
+def test_verification_archive_groups_evidence_and_prunes_raw_replies(tmp_path):
+    original = "https://example.com/original"
+    alternate = "https://example.com/alternate"
+    quote = "See [this report](https://example.com/inline)."
+    raw = json.dumps({"0": {"source_url": alternate, "quote": quote}})
+    diagnostics = [dict(direction="negative", headline="A downside event", date="2026-12-21",
+                        status="verified", source_url=original, verified_source_url=alternate,
+                        passage=quote)]
+    for run in ("1", "2", "3", "4"):
+        files = sentiment._archive_responses(tmp_path, run, {"verification_raw": raw}, diagnostics)
+    assert (tmp_path / "verification_raw_4.txt").read_text() == raw
+    assert json.loads((tmp_path / "verification_4.json").read_text()) == {
+        "positive": [],
+        "negative": [{"headline": "A downside event", "event_date": "2026-12-21",
+                      "status": "verified", "original_source_url": original,
+                      "verified_source_url": alternate, "evidence_quote": quote}],
+    }
+    assert set(files) == {"verification", "verification_raw"}
+    assert not list(tmp_path.glob("*_1.*"))
 
 
 def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
