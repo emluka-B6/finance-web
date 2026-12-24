@@ -29,7 +29,6 @@ import os
 from dataclasses import replace
 
 from llm_research import (
-    _tool_call,
     chat_adapters,
     glm,
     grounded_runner,
@@ -297,8 +296,8 @@ def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=N
             searched.extend(dict(url=result.url, title=result.title, text=result.text)
                             for result in response.results if result.url)
 
-        content = _tool_call.answer_with_tool_call(
-            prompt, provider.chat_turn, bound_web_provider,
+        content = provider.tool_call(
+            prompt, bound_web_provider,
             max_searches=max_searches, on_search=record,
         )
         return content, [], searched
