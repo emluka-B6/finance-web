@@ -1,3 +1,4 @@
+from server import market_verification as verification
 import json
 from datetime import date, timedelta
 
@@ -12,7 +13,7 @@ def accept_evidence(monkeypatch):
         checks = json.loads(prompt.split("\n", 1)[1])
         return json.dumps({check["index"]: check["passages"][0] for check in checks})
 
-    monkeypatch.setattr(sentiment, "_query_chat", verify)
+    monkeypatch.setattr(verification, "_query_chat", verify)
 
 
 def test_minimum_targets_default_and_validate_against_maximum(monkeypatch):
@@ -197,7 +198,7 @@ def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
         return "not JSON"
 
     monkeypatch.setattr(sentiment, "_query_with_web_search", search)
-    monkeypatch.setattr(sentiment, "_query_chat", verify)
+    monkeypatch.setattr(verification, "_query_chat", verify)
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
     assert calls == ["search", "verify"]
     execution = sentiment.load_equity_market_drivers()["executions"][0]
@@ -257,7 +258,7 @@ def test_response_archive_retains_three_runs_without_repair(tmp_path, monkeypatc
     def unexpected_chat(prompt):
         raise AssertionError("Malformed research must not trigger another model call")
 
-    monkeypatch.setattr(sentiment, "_query_chat", unexpected_chat)
+    monkeypatch.setattr(verification, "_query_chat", unexpected_chat)
     for _ in range(4):
         sentiment.refresh_equity_market_drivers({"positive": 1, "negative": 1}, 3)
     payload = sentiment.load_equity_market_drivers()
@@ -274,12 +275,13 @@ def test_response_archive_retains_three_runs_without_repair(tmp_path, monkeypatc
 
 
 def test_evidence_gate_checks_quote_provenance_and_filters_unsupported_events(monkeypatch):
+    monkeypatch.setattr(verification, "fetch_article", lambda url: [])
     first = dict(headline="Inflation eased", date="2026-12-18", source_url="https://example.com/a")
     second = dict(first, headline="Rates fell", source_url="https://example.com/b")
     third = dict(first, headline="Invented event")
     quote = "Inflation eased on 2026-12-18."
     sources = {first["source_url"]: [quote], second["source_url"]: ["Rates held steady."]}
-    monkeypatch.setattr(sentiment, "_query_chat", lambda prompt: json.dumps({"0": quote, "1": quote}))
+    monkeypatch.setattr(verification, "_query_chat", lambda prompt: json.dumps({"0": quote, "1": quote}))
     execution = {}
     assert sentiment._verify_factors({"positive": [first, second, third], "negative": []},
                                      sources, execution) == {"positive": [first], "negative": []}
@@ -288,6 +290,13 @@ def test_evidence_gate_checks_quote_provenance_and_filters_unsupported_events(mo
 
 
 def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(verification, "fetch_article", fetch)
     original = "https://example.com/original"
     alternate = "https://example.com/alternate"
     event = dict(headline="Japan raises rates", date="2026-12-18", source_url=original)
@@ -302,7 +311,7 @@ def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
             return json.dumps({"1": steady_quote})
         return json.dumps({"0": {"source_url": alternate, "quote": quote}})
 
-    monkeypatch.setattr(sentiment, "_query_chat", verify)
+    monkeypatch.setattr(verification, "_query_chat", verify)
     execution = {}
     responses = {}
     result = sentiment._verify_factors({"positive": [], "negative": [event, accepted]},
@@ -313,4 +322,36 @@ def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
     assert [candidate["headline"] for candidate in prompts[1]] == [event["headline"]]
     assert prompts[1][0]["passages"] == []
     assert set(responses) == {"verification_raw", "verification_alternate_raw"}
+    assert fetched == [original]
+    assert execution["verification"][0]["article_status"] == "fetch failed"
     assert execution["verification"][0]["source_url"] == original
+
+
+def test_article_pass_finds_late_evidence_without_sending_whole_page(monkeypatch):
+    from server import article_evidence
+
+    url = "https://example.com/article"
+    event = dict(headline="EIA crude inventories rise 800,000 barrels", date="2026-12-18", source_url=url)
+    quote = "EIA crude inventories rose 800,000 barrels in the week ended 18 December."
+    html = "<article>" + "<p>Unrelated market commentary.</p>" * 500 + f"<p>{quote}</p></article>"
+    monkeypatch.setattr(article_evidence, "_download", lambda requested: html)
+    prompts = []
+
+    def verify(prompt):
+        batch = json.loads(prompt.split("\n", 1)[1])
+        prompts.append(batch)
+        if len(prompts) == 1:
+            return "{}"
+        passages = batch[0]["passages"]
+        assert len(passages) <= 4
+        assert sum(map(len, passages)) <= 6000
+        assert any(quote in passage for passage in passages)
+        return json.dumps({"0": quote})
+
+    monkeypatch.setattr(verification, "_query_chat", verify)
+    execution, responses = {}, {}
+    factors = {"positive": [event], "negative": []}
+    assert sentiment._verify_factors(factors, {url: ["No inventory details."]}, execution, responses) == factors
+    assert len(prompts) == 2
+    assert "verification_article_raw" in responses
+    assert execution["verification"][0]["evidence_stage"] == "article"
