@@ -292,11 +292,25 @@ def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
     alternate = "https://example.com/alternate"
     event = dict(headline="Japan raises rates", date="2026-12-18", source_url=original)
     quote = "Japan raises rates on December 18, 2026."
-    monkeypatch.setattr(sentiment, "_query_chat", lambda prompt: json.dumps({
-        "0": {"source_url": alternate, "quote": quote},
-    }))
+    accepted = dict(event, headline="Japan keeps rates steady", source_url="https://example.com/steady")
+    steady_quote = "Japan keeps rates steady on December 18, 2026."
+    prompts = []
+
+    def verify(prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        if len(prompts) == 1:
+            return json.dumps({"1": steady_quote})
+        return json.dumps({"0": {"source_url": alternate, "quote": quote}})
+
+    monkeypatch.setattr(sentiment, "_query_chat", verify)
     execution = {}
-    result = sentiment._verify_factors({"positive": [], "negative": [event]},
-                                       {original: ["No details."], alternate: [quote]}, execution)
-    assert result["negative"] == [dict(event, source_url=alternate)]
+    responses = {}
+    result = sentiment._verify_factors({"positive": [], "negative": [event, accepted]},
+                                       {original: ["No details."], alternate: [quote],
+                                        accepted["source_url"]: [steady_quote]}, execution, responses)
+    assert result["negative"] == [accepted, dict(event, source_url=alternate)]
+    assert all(not candidate["alternatives"] for candidate in prompts[0])
+    assert [candidate["headline"] for candidate in prompts[1]] == [event["headline"]]
+    assert prompts[1][0]["passages"] == []
+    assert set(responses) == {"verification_raw", "verification_alternate_raw"}
     assert execution["verification"][0]["source_url"] == original
