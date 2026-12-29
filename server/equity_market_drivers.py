@@ -38,13 +38,20 @@ def _save(payload):
     _write_json(_cache_path(), payload)
 
 
-_RAW_VERIFICATION_STAGES = {mode.archive_key for mode in VerificationMode}
+_RAW_VERIFICATION_STAGES = {mode.archive_key for mode in VerificationMode} | {
+    "verification_raw", "verification_article_raw", "verification_alternate_raw",
+}
 
 
 def _archive_reply(directory, run, stage, reply):
+    if isinstance(reply, dict):
+        path = directory / f"{stage}_{run}.json"
+        _write_json(path, reply)
+        return str(path)
     if stage not in _RAW_VERIFICATION_STAGES:
         try:
-            payload = json.loads(reply)
+            payload = (_decode_answer(reply, ("positive", "negative"))
+                       if stage == "research" else json.loads(reply))
         except (TypeError, ValueError):
             pass
         else:
@@ -274,28 +281,28 @@ evidence already retrieved. Do not put search calls, plans, or progress updates
 in the final answer. The final answer is consumed by a JSON parser."""
 
 
-def _research_factors(first, today, limits, minimums, execution, responses):
-    if not LLM_USE_WEB_SEARCH:
-        raise RuntimeError("Equity market drivers requires LLM_USE_WEB_SEARCH=1")
-    provider = get_llm_web_provider()
-    execution["web_provider"] = provider
-    max_searches = None if provider == "native" else get_llm_max_searches()
-    execution["max_searches"] = max_searches
-    prompt = _research_prompt(first, today, limits, minimums)
-    options = {"after_date": first.isoformat(), "live": True} if provider == "parallel" else {}
+def _research_search_options(provider, first, today):
+    if provider == "parallel":
+        return {"after_date": first.isoformat(), "live": True}
     if provider == "tavily":
         # Tavily has no two- or three-day time_range; use the next wider window.
-        options["time_range"] = "day" if first == today else "week"
-    content, cited, searched = _query_with_web_search(
-        prompt, web_provider=provider, max_searches=max_searches, include_source_text=True,
-        **options
-    )
-    responses["research"] = content
-    execution["cited_urls"] = [entry["url"] for entry in cited if entry.get("url")]
-    execution["visited_urls"] = [entry["url"] for entry in searched if entry.get("url")]
+        return {"time_range": "day" if first == today else "week"}
+    return {}
+
+
+def _prefer_research_domains(prompt, execution):
+    preferred = [host.strip() for host in os.environ.get(
+        "MARKET_SENTIMENT_PREFERRED_DOMAINS", "").split(",") if host.strip()]
+    if preferred:
+        prompt += "\nWhen searching, prefer these publishers where relevant, but do not exclude other reliable sources: " + ", ".join(preferred)
+        execution["preferred_domains"] = dict(domains=preferred, mode="prompt preference")
+    return prompt
+
+
+def _collect_research_evidence(entries):
     sources = set()
     passages = {}
-    for entry in (*cited, *searched):
+    for entry in entries:
         url = entry.get("url")
         if isinstance(url, str) and url.startswith(("https://", "http://")) and urlsplit(url).hostname:
             sources.add(url)
@@ -304,6 +311,25 @@ def _research_factors(first, today, limits, minimums, execution, responses):
                 excerpts = passages.setdefault(url, [])
                 if text not in excerpts and len(excerpts) < 3:
                     excerpts.append(text)
+    return sources, passages
+
+
+def _research_factors(first, today, limits, minimums, execution, responses):
+    if not LLM_USE_WEB_SEARCH:
+        raise RuntimeError("Equity market drivers requires LLM_USE_WEB_SEARCH=1")
+    provider = get_llm_web_provider()
+    max_searches = None if provider == "native" else get_llm_max_searches()
+    execution.update(web_provider=provider, max_searches=max_searches)
+    prompt = _prefer_research_domains(_research_prompt(first, today, limits, minimums), execution)
+    content, cited, searched = _query_with_web_search(
+        prompt, web_provider=provider, max_searches=max_searches, include_source_text=True,
+        search_trace=execution.setdefault("search_requests", []),
+        **_research_search_options(provider, first, today),
+    )
+    responses["research"] = content
+    execution["cited_urls"] = [entry["url"] for entry in cited if entry.get("url")]
+    execution["visited_urls"] = [entry["url"] for entry in searched if entry.get("url")]
+    sources, passages = _collect_research_evidence((*cited, *searched))
     factors = _parse(content, sources, first, today, limits)
     if not sources:
         raise EvidenceError("Web search returned no sources.")

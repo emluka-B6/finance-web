@@ -15,8 +15,33 @@ from unittest.mock import Mock
 
 import pytest
 
-from llm_research import langchain_adapters, tool_call
+from llm_research import _tool_call as tool_call
+from llm_research import langchain_adapters
+from llm_research import llm_responses
 from llm_research.models import LlmAnswer, SearchResponse, SearchResult
+
+
+def test_external_search_uses_shared_trace_collector(monkeypatch):
+    class Provider:
+        def tool_call(self, prompt, bound, *, max_searches, on_search):
+            on_search(bound.run_search(prompt, max_results=2))
+            return "answer"
+
+    monkeypatch.setattr(llm, "_llm_provider", Provider)
+    monkeypatch.setattr(llm.web_search.BoundProvider, "_run_raw_search", lambda *a, **kw: {})
+    monkeypatch.setattr(
+        llm.web_search.BoundProvider, "to_response",
+        lambda self, payload: SearchResponse((SearchResult("Example", "https://example.com", "body"),)),
+    )
+    trace = []
+    content, _, _ = llm._query_with_external_web_search(
+        "query", web_provider="tavily", max_searches=1, search_trace=trace,
+    )
+    assert content == "answer"
+    assert trace == [{
+        "provider": "tavily", "query": "query", "options": {"max_results": 2},
+        "returned_urls": ["https://example.com"],
+    }]
 
 import server.llm as llm
 import server.llm_web as llm_web
@@ -42,7 +67,7 @@ def test_query_chat_uses_requests_helper_for_provider_without_sdk(monkeypatch):
     content = llm._query_chat("hi")
 
     assert content == "the answer"
-    assert captured["url"] == "https://api.deepseek.com/chat/completions"
+    assert captured["url"] is llm.llm_chat.ChatProvider.DEEPSEEK
     assert captured["api_key"] == "sk-test"
     assert captured["model"] == "deepseek-chat"
     assert captured["messages"] == [{"role": "user", "content": "hi"}]
@@ -104,6 +129,7 @@ def test_query_with_web_search_delegates_and_parses(monkeypatch):
             {
                 "type": "web_search_call",
                 "action": {
+                    "query": "WIG20 market",
                     "sources": [
                         {"url": "https://gpw.pl/a", "title": "A", "hostname": "gpw.pl"},
                     ]
@@ -127,21 +153,22 @@ def test_query_with_web_search_delegates_and_parses(monkeypatch):
 
     captured = {}
 
-    def fake_responses_completions(url, api_key, model, input, **kwargs):
-        captured.update(url=url, api_key=api_key, model=model, input=input)
+    def fake_responses_completions(api_key, model, input, **kwargs):
+        captured.update(api_key=api_key, model=model, input=input)
         captured.update(kwargs)
         return payload
 
     monkeypatch.setattr(
-        llm.llm_responses, "responses_completions", fake_responses_completions
+        llm_responses, "responses_completions", fake_responses_completions
     )
 
-    content, cited, searched = llm._query_with_web_search("WIG20?")
+    trace = []
+    content, cited, searched = llm._query_with_web_search("WIG20?", search_trace=trace)
 
     assert content == '["PKO.WA"]'
     assert [e["url"] for e in cited] == ["https://gpw.pl/a"]
     assert [e["url"] for e in searched] == ["https://gpw.pl/a"]
-    assert captured["url"] == "https://api.openai.com/v1/responses"
+    assert trace == [{"provider": "openai", "query": "WIG20 market"}]
     assert captured["api_key"] == "sk-test"
     assert captured["model"] == "gpt-5"
     assert captured["input"] == "WIG20?"
@@ -152,12 +179,14 @@ def test_query_with_web_search_delegates_and_parses(monkeypatch):
 
 def test_query_with_web_search_rejects_deepseek_native(monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", "deepseek")
+    monkeypatch.setattr(llm, "_selected_model", "deepseek-chat")
+    monkeypatch.setattr(llm, "_selected_api_key", "sk-test")
     monkeypatch.setattr(llm_web, "_selected_web_provider", "native")
 
     def fail(*args, **kwargs):  # pragma: no cover - must not be called
         raise AssertionError("must not call the API for a non-OpenAI endpoint")
 
-    monkeypatch.setattr(llm.llm_responses, "responses_completions", fail)
+    monkeypatch.setattr(llm_responses, "responses_completions", fail)
 
     with pytest.raises(RuntimeError, match="not supported by 'deepseek'"):
         llm._query_with_web_search("WIG20?")
@@ -170,7 +199,7 @@ def test_query_with_web_search_uses_zai_native_tool(monkeypatch):
     monkeypatch.setattr(llm_web, "_selected_web_provider", "native")
 
     def fake_chat(url, key, model, messages, **kwargs):
-        assert url == "https://api.z.ai/api/paas/v4/chat/completions"
+        assert url is llm.llm_chat.ChatProvider.ZAI
         assert key == "server-test-key"
         assert model == "glm-5"
         assert messages == [{"role": "user", "content": "WIG20?"}]
@@ -219,6 +248,7 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch,
         return '["PKO.WA"]'
 
     monkeypatch.setattr(llm, "_chat_turn", fake_chat_turn)
+    monkeypatch.setenv("LLM_CHAT_BACKEND", "langchain")
     monkeypatch.setattr(tool_call, "answer_with_tool_call", fake_answer)
 
     content, cited, searched = llm._query_with_web_search("WIG20?")

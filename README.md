@@ -11,6 +11,20 @@ checkout in the same Python environment you use to run the app and its CLI tools
 python -m pip install -e ../llm_research
 ```
 
+Use the app's interpreter explicitly if another environment is active (for
+example, `venv/bin/python -m pip install -e ../llm_research`). Verify the import
+with that same interpreter:
+
+```sh
+venv/bin/python -c 'from llm_research import search_runner; print(search_runner.__file__)'
+```
+
+An editable install imports from the sibling checkout rather than copying its
+source into `site-packages`. Restart the app after changing the installation.
+Do not install the pinned requirements over the editable install: the pin is a
+separate deployment option and must be updated to a published commit containing
+the shared search runner and tracing changes before deploying this app revision.
+
 To opt into LangChain chat, install `python -m pip install -e '../llm_research[langchain]'`
 from the repository root and set `LLM_CHAT_BACKEND=langchain`. This supports
 OpenAI, DeepSeek, and Z.ai GLM. GLM uses the OpenAI-compatible chat endpoint;
@@ -205,6 +219,7 @@ web search (`LLM_USE_WEB_SEARCH=1`); opening the page does not run research.
 | `MARKET_SENTIMENT_MAX_NEGATIVE` | `5` | Maximum downside factors, `0`–`5`. |
 | `MARKET_SENTIMENT_MIN_POSITIVE` | `2` | Upside research target, `0` through the configured maximum. |
 | `MARKET_SENTIMENT_MIN_NEGATIVE` | `2` | Downside research target, `0` through the configured maximum. |
+| `MARKET_SENTIMENT_PREFERRED_DOMAINS` | unset | Optional comma-separated hostnames to prefer during market-driver web search, without excluding other reliable sources. Example: `reuters.com,bloomberg.com,federalreserve.gov,ecb.europa.eu`. |
 
 Unset minimums are capped at their corresponding maximum. Reports can fall short
 when there is not enough verified evidence; diagnostics record the shortfall.

@@ -30,14 +30,10 @@ from dataclasses import replace
 
 from llm_research import (
     chat_adapters,
-    glm,
-    grounded_runner,
+    search_runner,
     llm_chat,
     llm_providers,
-    llm_responses,
-    openai_responses,
     web_search,
-    web_sources,
 )
 
 # The web-search settings: which providers are offered, how a selection is
@@ -217,7 +213,7 @@ def _chat_turn(messages, tools=None, tool_choice=None):
     return chat(messages, tools=tools, tool_choice=tool_choice)
 
 
-def _llm_provider():
+def _llm_provider(*, native=False):
     """Bind the selected provider for the shared tool-call runner."""
     backend = os.getenv("LLM_CHAT_BACKEND", "default")
     if backend not in {"default", "langchain"}:
@@ -226,13 +222,13 @@ def _llm_provider():
     provider = llm_chat.ChatProvider[get_llm_provider().upper()]
     adapter = (
         llm_providers.LlmAdapter.REQUESTS
-        if provider is llm_chat.ChatProvider.DEEPSEEK
+        if native or provider is llm_chat.ChatProvider.DEEPSEEK
         else llm_providers.LlmAdapter.SDK
     )
     bound = llm_providers.create_llm_provider(
         provider, adapter, model=get_llm_model(), api_key=_require_api_key()
     )
-    if backend == "langchain":
+    if backend == "langchain" and not native:
         # The shared factory binds SDK/requests only; retain the app's optional
         # LangChain chat turn for the tool-call runner.
         return replace(bound, chat_turn=_chat_turn)
@@ -263,111 +259,43 @@ def _query_chat(prompt):
 # The web-search settings (which provider, which budget) come from ``llm_web``;
 # these are the requests that use them.
 #
-def _query_with_external_web_search(prompt, *, web_provider=None, max_searches=None,
-                                    include_source_text=False, **search_options):
-    """Let the model search an external provider itself, then return the answer.
-
-    The provider is called through its SDK, and the exchange is orchestrated by
-    the shared grounded runner (``llm_research.grounded_runner``): its
-    ``tool_call`` flow delegates to the shared tool-call driver, which hands the
-    model a ``web_search`` function backed by the bound provider. The runner's
-    CLI ``print_tool_call`` variant is deliberately not used, so the server does
-    not print its banner/answer blocks. The results are not fetched first and
-    passed in as context ("grounded" mode is not used here). The model may run
-    up to ``get_llm_max_searches()`` searches (configured on the Settings page)
-    before it must answer.
-
-    Returns ``(content, cited, searched)``; an external provider exposes the
-    pages it read but no citations, so ``cited`` is always empty.
-    """
-    bound_web_provider = web_search.bind_provider(web_provider or get_llm_web_provider(), 
-                                                  approach="sdk", **search_options)
+def _query_with_external_web_search(
+    prompt, *, web_provider=None, max_searches=None, search_trace=None,
+    include_source_text=False, **search_options,
+):
+    """Run model-driven external search and return the app's answer tuple."""
+    bound = web_search.bind_provider(
+        web_provider or get_llm_web_provider(), approach="sdk",
+        search_trace=search_trace, **search_options,
+    )
     if max_searches is None:
         max_searches = get_llm_max_searches()
-    print(
-        f"Querying {get_llm_model()} with the {bound_web_provider.name} web_search tool "
-        f"(approach: {bound_web_provider.approach}, max searches: {max_searches})..."
+    answer = search_runner.LlmSearchRunner(_llm_provider(), bound).tool_call(
+        prompt, max_searches=max_searches, include_source_text=include_source_text,
     )
-    if include_source_text:
-        provider = _llm_provider()
-        searched = []
-
-        def record(response):
-            searched.extend(dict(url=result.url, title=result.title, text=result.text)
-                            for result in response.results if result.url)
-
-        content = provider.tool_call(
-            prompt, bound_web_provider,
-            max_searches=max_searches, on_search=record,
-        )
-        return content, [], searched
-
-    answer = grounded_runner.LlmSearchRunner(
-        _llm_provider(), bound_web_provider
-    ).tool_call(prompt, max_searches=max_searches)
-    
-    cited, searched = web_sources.extract_sources(answer, provider="external")
-    return answer.text, cited, searched
+    return _search_answer_tuple(answer)
 
 
-def _query_with_web_search(prompt, *, web_provider=None, max_searches=None, **search_options):
-    """Web-search the prompt and return ``(content, cited, searched)``.
+def _search_answer_tuple(answer):
+    return answer.text, list(answer.cited_sources), list(answer.searched_sources)
 
-    Dispatches on the web provider chosen in the Settings page: ``native`` uses
-    the selected LLM provider's built-in search, while the
-    external providers (``tavily``/``parallel``/``glm``) are searched by the
-    model itself through the shared tool-call driver.
-    """
+
+def _query_with_web_search(prompt, *, web_provider=None, max_searches=None,
+                           search_trace=None, **search_options):
+    """Dispatch to native or model-driven external web search."""
     web_provider = web_provider or get_llm_web_provider()
     if web_provider == "native":
-        return _query_with_native_web_search(prompt)
+        return _query_with_native_web_search(prompt, search_trace=search_trace)
     return _query_with_external_web_search(
-        prompt, web_provider=web_provider, max_searches=max_searches, **search_options
+        prompt, web_provider=web_provider, max_searches=max_searches,
+        search_trace=search_trace, **search_options,
     )
 
 
-def _query_with_native_web_search(prompt):
+def _query_with_native_web_search(prompt, *, search_trace=None):
     provider = get_llm_provider()
-    if provider == "zai":
-        return _query_with_zai_native_web_search(prompt)
-    if provider != "openai":
-        raise RuntimeError(f"Native web search is not supported by {provider!r}.")
-    return _query_with_openai_native_web_search(prompt)
-
-
-def _query_with_zai_native_web_search(prompt):
-    """Use the GLM CLI's native tool with the server's selected model and key."""
-    data = llm_chat.chat_completions(
-        llm_chat.ChatProvider.ZAI,
-        _require_api_key(),
-        get_llm_model(),
-        [{"role": "user", "content": prompt}],
-        tools=[glm._build_web_search_tool(prompt)],
-    )
-    cited, searched = web_sources.extract_sources(data, provider="zai")
-    return llm_chat.chat_content(data), cited, searched
-
-
-def _query_with_openai_native_web_search(prompt):
-    """OpenAI Responses API with the web search tool. Returns (content, cited, searched)."""
-    if "openai.com" not in get_llm_base_url():
-        raise RuntimeError("Web search is only supported with the OpenAI endpoint.")
-
-    url = f"{get_llm_base_url().rstrip('/')}/responses"
-    print(f"Querying OpenAI Responses API with web search: {url}")
-
-    data = llm_responses.responses_completions(
-        _require_api_key(),
-        get_llm_model(),
-        prompt,
-        tools=[{"type": "web_search"}],
-        # Force a search instead of leaving it to the model's judgement.
-        tool_choice={"type": "web_search"},
-        # Return every source read by the tool, for citation diagnostics.
-        include=["web_search_call.action.sources"],
-        base_url=get_llm_base_url(),
-    )
-    cited, searched = web_sources.extract_sources(data, provider="openai")
-    content = openai_responses.extract_response_text(data)
-    return content, cited, searched
-
+    bound = _llm_provider(native=True)
+    if not bound.supports_native_search:
+        raise RuntimeError(f"Native web search is not supported by {provider!r} with model {bound.model!r}.")
+    answer = bound.native_search(prompt, search_trace=search_trace)
+    return _search_answer_tuple(answer)

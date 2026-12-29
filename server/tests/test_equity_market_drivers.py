@@ -51,7 +51,7 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, provider, lookback
     )
     (prompt, options), = calls
     payload = sentiment.load_equity_market_drivers()
-    expected = dict(web_provider=provider, max_searches=1, include_source_text=True)
+    expected = dict(web_provider=provider, max_searches=1, include_source_text=True, search_trace=[])
     if provider == "parallel":
         expected.update(after_date=payload["result"]["first"], live=True)
     else:
@@ -190,7 +190,7 @@ def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
         text = f"Inflation eased on {date.today()}."
         answer = json.dumps(dict(positive=[dict(date=date.today().isoformat(), headline="Inflation eased",
                                                 impact="May support equities", source_url=url)], negative=[]))
-        return answer, [], [{"url": url, "text": text}]
+        return f"```json\n{answer}\n```", [], [{"url": url, "text": text}]
 
     def verify(prompt):
         assert prompt.startswith("Verify")
@@ -207,7 +207,11 @@ def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
     assert execution["candidate_count"] == 1
     files = execution["response_files"]
     assert json.loads((tmp_path / files["research"]).read_text())["positive"]
-    assert (tmp_path / files["verification_raw"]).read_text() == "not JSON"
+    archive_path = tmp_path / files["verification_original_excerpts"]
+    assert archive_path.suffix == ".json"
+    archive = json.loads(archive_path.read_text())
+    assert archive["candidates"][0]["status"] == "invalid verifier response"
+    assert archive["candidates"][0]["headline"] == "Inflation eased"
     assert json.loads((tmp_path / files["verification"]).read_text()) == {
         "positive": [{"headline": "Inflation eased", "event_date": date.today().isoformat(),
                       "status": "invalid verifier response", "original_source_url": url,
@@ -220,13 +224,16 @@ def test_verification_archive_groups_evidence_and_prunes_raw_replies(tmp_path):
     original = "https://example.com/original"
     alternate = "https://example.com/alternate"
     quote = "See [this report](https://example.com/inline)."
-    raw = json.dumps({"0": {"source_url": alternate, "quote": quote}})
+    raw = {"stage": "alternate", "candidates": [
+        dict(headline="A downside event", event_date="2026-12-21",
+             reply=dict(source_url=alternate, quote=quote)),
+    ]}
     diagnostics = [dict(direction="negative", headline="A downside event", date="2026-12-21",
                         status="verified", source_url=original, verified_source_url=alternate,
                         passage=quote)]
     for run in ("1", "2", "3", "4"):
         files = sentiment._archive_responses(tmp_path, run, {"verification_raw": raw}, diagnostics)
-    assert (tmp_path / "verification_raw_4.txt").read_text() == raw
+    assert json.loads((tmp_path / "verification_raw_4.json").read_text()) == raw
     assert json.loads((tmp_path / "verification_4.json").read_text()) == {
         "positive": [],
         "negative": [{"headline": "A downside event", "event_date": "2026-12-21",
@@ -308,7 +315,8 @@ def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
     def verify(prompt):
         prompts.append(json.loads(prompt.split("\n", 1)[1]))
         if len(prompts) == 1:
-            return json.dumps({"1": steady_quote})
+            return json.dumps({"1": steady_quote, "0": {"reasons": [
+                "missing_quote", "missing_event_date", "missing_publication_date"]}})
         return json.dumps({"0": {"source_url": alternate, "quote": quote}})
 
     monkeypatch.setattr(verification, "_query_chat", verify)
@@ -321,7 +329,16 @@ def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
     assert all(not candidate["alternatives"] for candidate in prompts[0])
     assert [candidate["headline"] for candidate in prompts[1]] == [event["headline"]]
     assert prompts[1][0]["passages"] == []
-    assert set(responses) == {"verification_raw", "verification_alternate_raw"}
+    assert set(responses) == {mode.archive_key for mode in verification.VerificationMode}
+    candidates = responses["verification_original_excerpts"]["candidates"]
+    assert [entry["headline"] for entry in candidates] == [event["headline"], accepted["headline"]]
+    assert [entry["status"] for entry in candidates] == [
+        "no supporting quote returned", "verified by original excerpts"]
+    assert candidates[0]["evidence_issues"] == [
+        "no supporting quote", "event date not established", "article publication date unavailable"]
+    assert [entry["status"] for entry in responses["verification_alternate_excerpts"]["candidates"]] == [
+        "verified by alternate", "verified by original excerpts"]
+    assert responses["verification_article_fetch"]["candidates"][0]["fetch_error"] == "OSError: unavailable"
     assert fetched == [original]
     assert execution["verification"][0]["article_status"] == "fetch failed"
     assert execution["verification"][0]["source_url"] == original
@@ -353,5 +370,5 @@ def test_article_pass_finds_late_evidence_without_sending_whole_page(monkeypatch
     factors = {"positive": [event], "negative": []}
     assert sentiment._verify_factors(factors, {url: ["No inventory details."]}, execution, responses) == factors
     assert len(prompts) == 2
-    assert "verification_article_raw" in responses
+    assert "verification_article_fetch" in responses
     assert execution["verification"][0]["evidence_stage"] == "article"

@@ -59,7 +59,9 @@ def _open_public_connection(parsed):
 
 def _read_html(response):
     # Redirects are deliberately not followed.
-    if response.status != 200 or response.headers.get_content_type() not in {
+    if response.status != 200:
+        raise ValueError(f"HTTP {response.status}")
+    if response.headers.get_content_type() not in {
         "text/html", "application/xhtml+xml",
     }:
         raise ValueError("Expected a successful HTML response")
