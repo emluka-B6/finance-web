@@ -20,6 +20,16 @@ from .wig20 import RefreshSchedule
 _logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _thread = None
+_PROGRESS_INTERVAL = 30
+
+
+def _log_refresh_progress(execution, started, message):
+    print(
+        f"[Equity Market Drivers {execution['run_id']}] {message}; "
+        f"phase={execution['phase']}, elapsed={time.monotonic() - started:.0f}s, "
+        f"search requests recorded={len(execution.get('search_requests', []))}",
+        flush=True,
+    )
 
 
 def _cache_path():
@@ -321,12 +331,14 @@ def _research_factors(first, today, limits, minimums, execution, responses):
     max_searches = None if provider == "native" else get_llm_max_searches()
     execution.update(web_provider=provider, max_searches=max_searches)
     prompt = _prefer_research_domains(_research_prompt(first, today, limits, minimums), execution)
+    execution["phase"] = f"{provider} search / {execution['model']} research synthesis"
     content, cited, searched = _query_with_web_search(
         prompt, web_provider=provider, max_searches=max_searches, include_source_text=True,
         search_trace=execution.setdefault("search_requests", []),
         **_research_search_options(provider, first, today),
     )
     responses["research"] = content
+    execution["phase"] = "research answer parsing"
     execution["cited_urls"] = [entry["url"] for entry in cited if entry.get("url")]
     execution["visited_urls"] = [entry["url"] for entry in searched if entry.get("url")]
     sources, passages = _collect_research_evidence((*cited, *searched))
@@ -334,19 +346,43 @@ def _research_factors(first, today, limits, minimums, execution, responses):
     if not sources:
         raise EvidenceError("Web search returned no sources.")
     execution["stage"] = "verification"
+    execution["phase"] = "verification"
     execution["candidate_count"] = sum(map(len, factors.values()))
     return _verify_factors(factors, passages, execution, responses)
 
 
 def refresh_equity_market_drivers(limits, lookback, *, minimums=None):
     now = datetime.now()
+    started = time.monotonic()
+    execution = dict(requested_at=now.isoformat(timespec="seconds"), model=get_llm_model(),
+                     stage="research", phase="research setup", run_id=uuid4().hex[:8])
+    stopped = threading.Event()
+
+    def heartbeat():
+        while not stopped.wait(_PROGRESS_INTERVAL):
+            _log_refresh_progress(execution, started, "Still running")
+
+    worker = threading.Thread(target=heartbeat, name="market-drivers-progress", daemon=True)
+    _log_refresh_progress(execution, started, f"Starting refresh (lookback: {lookback})")
+    worker.start()
+    try:
+        _refresh_equity_market_drivers(now, limits, lookback, minimums, execution)
+    except Exception:
+        _logger.exception("Could not finish market drivers refresh %s (phase: %s)",
+                          execution["run_id"], execution["phase"])
+        raise
+    else:
+        _log_refresh_progress(execution, started, execution["status"])
+    finally:
+        stopped.set()
+        worker.join()
+
+
+def _refresh_equity_market_drivers(now, limits, lookback, minimums, execution):
     today = now.date()
     first = today - timedelta(days=lookback - 1)
     report = None
     responses = {}
-    execution = dict(requested_at=now.isoformat(timespec="seconds"), model=get_llm_model(),
-                     stage="research")
-    print(f"[Equity Market Drivers] Refreshing equity market drivers (lookback: {lookback})")
     try:
         minimums = _minimums(limits) if minimums is None else minimums
         factors = _research_factors(first, today, limits, minimums, execution, responses)
@@ -369,6 +405,12 @@ def refresh_equity_market_drivers(limits, lookback, *, minimums=None):
         stage = execution["stage"]
         _logger.warning("Global equity market drivers %s failed", stage, exc_info=True)
         execution.update(status="Failed", detail=f"{stage.capitalize()} failed; see server logs.")
+    _persist_market_drivers_refresh(now, execution, responses, report)
+
+
+def _persist_market_drivers_refresh(now, execution, responses, report):
+    """Archive replies and record the attempt, retaining the prior report on failure."""
+    execution["phase"] = "saving diagnostics"
     with diagnostics_lock(_cache_path()):
         if responses:
             try:

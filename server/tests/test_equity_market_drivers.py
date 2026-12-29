@@ -1,10 +1,32 @@
 from server import market_verification as verification
 import json
+from threading import Event
 from datetime import date, timedelta
 
 import pytest
 
 from server import equity_market_drivers as sentiment
+
+
+def test_refresh_heartbeat_reports_phase_and_stops(monkeypatch):
+    seen = Event()
+    ticks = []
+
+    def log(execution, started, message):
+        if message == "Still running" and execution["phase"] == "verification: fetching articles":
+            ticks.append(sentiment.threading.current_thread())
+            seen.set()
+
+    def refresh(now, limits, lookback, minimums, execution):
+        execution["phase"] = "verification: fetching articles"
+        assert seen.wait(2), "No progress log while refresh was blocked"
+        execution["status"] = "Success"
+
+    monkeypatch.setattr(sentiment, "_PROGRESS_INTERVAL", 0.01)
+    monkeypatch.setattr(sentiment, "_log_refresh_progress", log)
+    monkeypatch.setattr(sentiment, "_refresh_equity_market_drivers", refresh)
+    sentiment.refresh_equity_market_drivers({}, 3)
+    assert ticks and all(not worker.is_alive() for worker in ticks)
 
 
 @pytest.fixture

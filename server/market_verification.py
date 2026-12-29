@@ -167,15 +167,21 @@ def _run_stage(checks, batch, responses, verified, mode, skipped):
 
 
 def _verify_factors(factors, sources, execution, responses=None):
+    execution["phase"] = "verification: preparing candidates"
     verified = {direction: [] for direction in factors}
     diagnostics = execution["verification"] = []
     checks = _build_verification_checks(factors, sources, diagnostics)
     original_checks = [(direction, item, passages, {}, diagnostic)
                        for direction, item, passages, _, diagnostic in checks if passages]
     try:
+        execution["phase"] = "verification: checking search excerpts"
         _run_stage(checks, original_checks, responses, verified, VerificationMode.ORIGINAL, "missing source text")
-        _run_stage(checks, _build_article_checks(checks), responses, verified, VerificationMode.ARTICLE,
+        execution["phase"] = "verification: fetching articles"
+        article_checks = _build_article_checks(checks)
+        execution["phase"] = "verification: checking article text"
+        _run_stage(checks, article_checks, responses, verified, VerificationMode.ARTICLE,
                    "no article text")
+        execution["phase"] = "verification: checking alternate excerpts"
         alternate_checks = [(direction, item, [], alternatives, diagnostic)
                             for direction, item, _, alternatives, diagnostic in checks
                             if alternatives and diagnostic["status"] != "verified"]
