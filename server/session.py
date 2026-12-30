@@ -11,7 +11,7 @@ from sqlalchemy import func
 
 from misc.extensions import db  # your global SQLAlchemy instance
 from . import wig20
-from .equity_market_drivers import load_equity_market_drivers, remove_sentiment_execution, sentiment_execution_key
+from .equity_market_drivers import load_equity_market_drivers, remove_sentiment_execution, remove_sentiment_executions, sentiment_execution_key
 from .diagnostics import VALID_BY_DEFAULT, answer_chunks, diagnostics_lock, execution_status, read_records, record_key, search_hosts, write_records
 
 
@@ -66,50 +66,102 @@ def ai_diagnostics():
         abort(403)
     token = session.setdefault('diagnostics_csrf', token_hex(32))
     path = Path(wig20.DIAGNOSTICS_LOG_FILE)
-    is_review = request.method == 'POST'
-    if is_review and request.form.get('csrf_token') != token:
-        abort(403)
-
     try:
-        key = request.form.get('entry', '') if is_review else ''
-        if key.startswith('sentiment-'):
-            if request.form.get('action') != 'remove':
-                abort(400)
-            if remove_sentiment_execution(key):
-                flash('Execution removed.', 'success')
-            else:
-                flash('This execution changed. Select it again to review it.', 'warning')
-            return redirect(url_for('stats.ai_diagnostics'), code=303)
-        with diagnostics_lock(path):
-            records = read_records(path)
-            entries = {record_key(i, record): (i, record) for i, record in enumerate(records)}
-            if is_review:
-                key = request.form.get('entry')
-                action = request.form.get('action')
-                if action not in ('validate', 'remove'):
-                    abort(400)
-                if key not in entries:
-                    flash('This execution changed. Select it again to review it.', 'warning')
-                    return redirect(url_for('stats.ai_diagnostics'), code=303)
-                index, record = entries[key]
-                if action == 'validate':
-                    if execution_status(record)[0] != 'Unrevised':
-                        abort(409)
-                    record['validated'] = True
-                    key = record_key(index, record)
-                else:
-                    records.pop(index)
-                    if records:
-                        neighbor = max(index - 1, 0)
-                        key = record_key(neighbor, records[neighbor])
-                    else:
-                        key = None
-                write_records(path, records)
-                flash('Execution validated.' if action == 'validate' else 'Execution removed.', 'success')
-                return redirect(url_for('stats.ai_diagnostics', entry=key), code=303)
+        if request.method == 'GET':
+            with diagnostics_lock(path):
+                entries = _index_diagnostics_records(read_records(path))
+        else:
+            if request.form.get('csrf_token') != token:
+                abort(403)
+            action = request.form.get('action')
+            if action == 'remove-selected':
+                return _remove_selected_executions(path, request.form.getlist('entries'))
+            key = request.form.get('entry', '')
+            if key.startswith('sentiment-'):
+                return _review_sentiment_execution(key, action)
+            return _review_wig_execution(path, key, action)
     except (OSError, ValueError):
         return render_template('ai_diagnostics.html', log_error=True), 503
 
+    return _render_diagnostics(entries, request.args.get('entry'), token)
+
+
+def _index_diagnostics_records(records):
+    return {record_key(index, record): (index, record) for index, record in enumerate(records)}
+
+
+def _remove_wig_executions(path, keys):
+    with diagnostics_lock(path):
+        records = read_records(path)
+        remaining = [record for index, record in enumerate(records)
+                     if record_key(index, record) not in keys]
+        removed = len(records) - len(remaining)
+        if removed:
+            write_records(path, remaining)
+        return removed
+
+
+def _remove_selected_executions(path, entries):
+    keys = set(entries)
+    if not keys or '' in keys:
+        abort(400)
+    sentiment_keys = {key for key in keys if key.startswith('sentiment-')}
+    wig_keys = keys - sentiment_keys
+    removed = 0
+    try:
+        if wig_keys:
+            removed = _remove_wig_executions(path, wig_keys)
+        if sentiment_keys:
+            removed += remove_sentiment_executions(sentiment_keys)
+    except (OSError, ValueError):
+        flash(f'Removed {removed} of {len(keys)} selected executions. The removal could not be completed.', 'danger')
+    else:
+        skipped = len(keys) - removed
+        message = f'Removed {removed} of {len(keys)} selected executions.'
+        if skipped:
+            message += ' The remaining selections had changed or were already removed.'
+        flash(message, 'warning' if skipped else 'success')
+    return redirect(url_for('stats.ai_diagnostics'), code=303)
+
+
+def _review_sentiment_execution(key, action):
+    if action != 'remove':
+        abort(400)
+    if remove_sentiment_execution(key):
+        flash('Execution removed.', 'success')
+    else:
+        flash('This execution changed. Select it again to review it.', 'warning')
+    return redirect(url_for('stats.ai_diagnostics'), code=303)
+
+
+def _review_wig_execution(path, key, action):
+    with diagnostics_lock(path):
+        records = read_records(path)
+        entries = _index_diagnostics_records(records)
+        if action not in ('validate', 'remove'):
+            abort(400)
+        if key not in entries:
+            flash('This execution changed. Select it again to review it.', 'warning')
+            return redirect(url_for('stats.ai_diagnostics'), code=303)
+        index, record = entries[key]
+        if action == 'validate':
+            if execution_status(record)[0] != 'Unrevised':
+                abort(409)
+            record['validated'] = True
+            key = record_key(index, record)
+        else:
+            records.pop(index)
+            if records:
+                neighbor = max(index - 1, 0)
+                key = record_key(neighbor, records[neighbor])
+            else:
+                key = None
+        write_records(path, records)
+        flash('Execution validated.' if action == 'validate' else 'Execution removed.', 'success')
+        return redirect(url_for('stats.ai_diagnostics', entry=key), code=303)
+
+
+def _render_diagnostics(entries, selected, token):
     sentiment_entries = {
         sentiment_execution_key(i, item): item
         for i, item in enumerate(load_equity_market_drivers().get('executions', []))
@@ -117,7 +169,6 @@ def ai_diagnostics():
     executions = [(key, item) for key, (_, item) in reversed(entries.items())]
     executions.extend(sentiment_entries.items())
     executions.sort(key=lambda row: row[1].get('requested_at') or '', reverse=True)
-    selected = request.args.get('entry')
     if selected not in entries and selected not in sentiment_entries:
         selected = executions[0][0] if executions else None
     record = entries[selected][1] if selected in entries else None
@@ -127,6 +178,7 @@ def ai_diagnostics():
                            sentiment_entries=sentiment_entries, sentiment=sentiment,
                            csrf_token=token, execution_status=execution_status, answer_chunks=answer_chunks,
                            valid_by_default=VALID_BY_DEFAULT)
+
 
 def get_hours_map(cutoff):
     # Group by HOUR of the day (0–23)

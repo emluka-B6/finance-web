@@ -141,17 +141,22 @@ def sentiment_execution_key(index, execution):
 
 
 def remove_sentiment_execution(key):
+    return bool(remove_sentiment_executions({key}))
+
+
+def remove_sentiment_executions(keys):
     """Remove a diagnostics entry without changing reports or scheduling state."""
     with diagnostics_lock(_cache_path()):
         payload = load_equity_market_drivers()
         executions = payload.get("executions", [])
-        for index, execution in enumerate(executions):
-            if sentiment_execution_key(index, execution) == key:
-                payload.setdefault("last_attempt_status", executions[0].get("status"))
-                executions.pop(index)
-                _save(payload)
-                return True
-    return False
+        remaining = [execution for index, execution in enumerate(executions)
+                     if sentiment_execution_key(index, execution) not in keys]
+        removed = len(executions) - len(remaining)
+        if removed:
+            payload.setdefault("last_attempt_status", executions[0].get("status"))
+            payload["executions"] = remaining
+            _save(payload)
+        return removed
 
 
 def equity_market_drivers_report_id(report):

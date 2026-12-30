@@ -17,13 +17,21 @@
         <div class="card app-panel">
             <div class="app-panel-header"><h2 class="app-panel-title" id="executions-heading">Executions</h2></div>
             {% if executions %}
+            <form id="diagnostics-bulk" method="post" action="{{ url_for('stats.ai_diagnostics') }}" hidden>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="px-3 py-2 d-flex flex-wrap align-items-center gap-2">
+                    <span id="diagnostics-selection-count" role="status">0 selected</span>
+                    <button class="btn btn-outline-danger btn-sm" name="action" value="remove-selected" disabled>Remove selected</button>
+                </div>
+            </form>
             <div class="table-responsive">
                 <table class="table align-middle mb-0">
-                    <thead><tr><th scope="col">Execution</th><th scope="col">Model</th><th scope="col">Requested at</th><th scope="col">Status</th></tr></thead>
+                    <thead><tr><th scope="col" data-bulk-cell hidden><input type="checkbox" class="form-check-input" id="diagnostics-select-all" aria-label="Select all executions"></th><th scope="col">Execution</th><th scope="col">Model</th><th scope="col">Requested at</th><th scope="col">Status</th></tr></thead>
                     <tbody>
                         {% for key, item in executions %}
                         {% set is_sentiment = key in sentiment_entries %}
                         <tr class="position-relative{% if key == selected %} table-active{% endif %}">
+                            <td data-bulk-cell hidden><input type="checkbox" class="form-check-input position-relative z-2" form="diagnostics-bulk" name="entries" value="{{ key }}" aria-label="Select execution {{ loop.index }}: {{ 'Sentiment' if is_sentiment else 'WIG 20 search' }}, {{ item.model or 'Unknown' }}, {{ item.requested_at or 'time not recorded' }}"></td>
                             <th scope="row">
                                 <a class="stretched-link text-reset text-decoration-none" data-diagnostics-entry href="{{ url_for('stats.ai_diagnostics', entry=key) }}"
                                    {% if key == selected %}aria-current="true"{% endif %}
