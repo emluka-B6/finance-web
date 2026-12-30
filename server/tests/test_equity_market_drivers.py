@@ -394,3 +394,33 @@ def test_article_pass_finds_late_evidence_without_sending_whole_page(monkeypatch
     assert len(prompts) == 2
     assert "verification_article_fetch" in responses
     assert execution["verification"][0]["evidence_stage"] == "article"
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_partial_headline_requires_second_verdict(monkeypatch, confirmed):
+    url = "https://example.com/article"
+    event = dict(headline="Central bank cuts rates by 50 basis points", date="2026-12-18", source_url=url)
+    quote = "The central bank lowered rates on December 18, 2026."
+    narrower = "Central bank cuts rates"
+    replies = iter([{"0": {"narrowed_headline": narrower, "quote": quote, "source_url": url}},
+                    {"0": quote} if confirmed else {}])
+    monkeypatch.setattr(verification, "_query_chat", lambda prompt: json.dumps(next(replies)))
+
+    def forbidden(url):
+        raise verification.ArticleHTTPError(403)
+
+    monkeypatch.setattr(verification, "fetch_article", forbidden)
+    execution, responses = {}, {}
+    args = ({"positive": [event], "negative": []}, {url: [quote]}, execution, responses)
+    if confirmed:
+        assert sentiment._verify_factors(*args)["positive"] == [dict(event, headline=narrower)]
+    else:
+        with pytest.raises(verification.EvidenceError):
+            sentiment._verify_factors(*args)
+        article = responses["verification_article_fetch"]["candidates"][0]
+        assert (article["status"], article["http_status"], article["http_reason"]) == (
+            "fetch failed", 403, "Forbidden")
+    original = responses["verification_original_excerpts"]["candidates"][0]
+    assert original["passages"] == [quote]
+    assert original["proposed_quote"] == quote
+    assert original["narrowed_headline"] == narrower

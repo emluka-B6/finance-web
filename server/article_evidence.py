@@ -5,6 +5,7 @@ import re
 import socket
 from datetime import date
 from html.parser import HTMLParser
+from http import HTTPStatus
 from urllib.parse import urlsplit
 
 
@@ -57,10 +58,20 @@ def _open_public_connection(parsed):
     return connection
 
 
+class ArticleHTTPError(ValueError):
+    def __init__(self, status):
+        self.status = status
+        try:
+            self.reason = HTTPStatus(status).phrase
+        except ValueError:
+            self.reason = "Unknown status"
+        super().__init__(f"HTTP {status} {self.reason}")
+
+
 def _read_html(response):
     # Redirects are deliberately not followed.
     if response.status != 200:
-        raise ValueError(f"HTTP {response.status}")
+        raise ArticleHTTPError(response.status)
     if response.headers.get_content_type() not in {
         "text/html", "application/xhtml+xml",
     }:
