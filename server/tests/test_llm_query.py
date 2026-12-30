@@ -284,8 +284,9 @@ def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
 
 
 def test_validate_web_provider_requires_native_support():
-    with pytest.raises(ValueError, match="cannot be used with the 'deepseek'"):
-        llm_web.validate_web_provider("deepseek", "native")
+    with pytest.raises(ValueError, match="cannot be used with the 'deepseek-v4-pro'"):
+        llm_web.validate_web_provider("deepseek", "native", model="deepseek-v4-pro")
+    llm_web.validate_web_provider("deepseek", "native", model="deepseek-flash")
     llm_web.validate_web_provider("openai", "native")
     llm_web.validate_web_provider("zai", "native")
     llm_web.validate_web_provider("deepseek", "tavily")

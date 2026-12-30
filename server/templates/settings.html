@@ -60,7 +60,7 @@
                     </select>
                     <div class="form-text">
                         OpenAI's built-in web search only works with the OpenAI provider;
-                        DeepSeek and Z.ai have no native tool. Tavily, Parallel and Z.ai's
+                        DeepSeek native search requires deepseek-flash. Tavily, Parallel and Z.ai's
                         standalone search are external providers the selected model
                         searches itself, so they work with any provider.
                     </div>
@@ -111,7 +111,10 @@
     // Use the same provider capability as the server's settings validation.
     function syncWebSearchProviders(providerKey) {
         const select = document.getElementById('llm_web_provider');
-        const nativeAllowed = PROVIDERS[providerKey].native_web_search;
+        const provider = PROVIDERS[providerKey];
+        const model = document.getElementById('llm_model').value;
+        const nativeAllowed = provider.native_web_search &&
+            (!provider.native_web_search_models || provider.native_web_search_models.includes(model));
         for (const option of select.options) {
             if (option.value === NATIVE_WEB_PROVIDER) {
                 option.disabled = !nativeAllowed;
@@ -130,6 +133,9 @@
     document.getElementById('llm_provider').addEventListener('change', function (event) {
         populateModels(event.target.value);
         syncWebSearchProviders(event.target.value);
+    });
+    document.getElementById('llm_model').addEventListener('change', function () {
+        syncWebSearchProviders(document.getElementById('llm_provider').value);
     });
 
     // Reconcile the initial state too, e.g. a stored native selection that is

@@ -72,7 +72,8 @@ LLM_PROVIDERS = {
         "models": ["deepseek-chat", "deepseek-flash", "deepseek-v4-pro"],
         "api_key_env": "DEEPSEEK_API_KEY",
         # DeepSeek ships no official Python SDK (its API is OpenAI-compatible).
-        "native_web_search": False,
+        "native_web_search": True,
+        "native_web_search_models": ["deepseek-flash"],
     },
     "zai": {
         "label": "Z.ai",
@@ -151,7 +152,7 @@ def set_llm_settings(provider, model, web_provider=None, max_searches=None, *, b
 
     # Validates both web-search values before storing either, so a rejected
     # pair/budget leaves the web settings untouched as well.
-    set_web_settings(provider, web_provider, max_searches, before_apply=before_apply)
+    set_web_settings(provider, web_provider, max_searches, model=model, before_apply=before_apply)
 
     LLM_API_KEY = get_configured_api_key(provider) or os.environ.get("LLM_API_KEY")
     _selected_provider = provider

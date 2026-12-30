@@ -245,7 +245,7 @@ def test_set_llm_max_searches_rejects_out_of_range():
         llm_web.set_llm_max_searches("not-a-number")
 
 
-def test_settings_reject_native_web_provider_for_deepseek(client, monkeypatch):
+def test_settings_reject_native_web_provider_for_deepseek_pro(client, monkeypatch):
     monkeypatch.setattr(llm, "_selected_provider", None)
     monkeypatch.setattr(llm, "_selected_model", None)
     monkeypatch.setattr(llm_web, "_selected_web_provider", None)
@@ -260,8 +260,27 @@ def test_settings_reject_native_web_provider_for_deepseek(client, monkeypatch):
 
     assert response.status_code == 200
     assert b"web search option cannot be used with the" in response.data
-    # DeepSeek has no native tool, and the rejected submission changed nothing.
+    # Pro does not support the native adapter; the rejected submission changed nothing.
     assert llm.get_llm_provider() != "deepseek"
+    assert llm_web.get_llm_web_provider() == "native"
+
+
+def test_settings_accept_deepseek_flash_native_web_search(client, monkeypatch):
+    monkeypatch.setattr(llm, "_selected_provider", "openai")
+    monkeypatch.setattr(llm, "_selected_model", None)
+    monkeypatch.setattr(llm_web, "_selected_web_provider", "parallel")
+    _register_and_login(client)
+
+    response = client.post("/settings", data={
+        "chart_provider": "chartjs",
+        "llm_provider": "deepseek",
+        "llm_model": "deepseek-flash",
+        "llm_web_provider": "native",
+    }, follow_redirects=True)
+
+    assert response.status_code == 200
+    assert llm.get_llm_provider() == "deepseek"
+    assert llm.get_llm_model() == "deepseek-flash"
     assert llm_web.get_llm_web_provider() == "native"
 
 

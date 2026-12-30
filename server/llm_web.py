@@ -73,7 +73,7 @@ def get_llm_web_provider():
     return (provider or "").strip().lower()
 
 
-def validate_web_provider(provider, web_provider):
+def validate_web_provider(provider, web_provider, *, model=None):
     """Raise ``ValueError`` unless ``web_provider`` can back ``provider``.
 
     ``native`` uses built-in web search, so it only exists
@@ -90,6 +90,15 @@ def validate_web_provider(provider, web_provider):
             f"cannot be used with the {provider!r} LLM "
             "provider; choose an external provider (tavily, parallel or glm)."
         )
+    if web_provider == NATIVE_WEB_PROVIDER:
+        from . import llm
+
+        models = llm.LLM_PROVIDERS[provider].get("native_web_search_models")
+        if model is None and provider == llm.get_llm_provider():
+            model = llm.get_llm_model()
+        if models and model not in models:
+            raise ValueError(f"The native web search option cannot be used with the {model!r} model; "
+                             f"choose {', '.join(models)} or an external web search provider.")
 
 
 def _llm_supports_native(provider):
@@ -154,7 +163,7 @@ def set_llm_max_searches(max_searches):
     _selected_max_searches = _coerce_max_searches(max_searches)
 
 
-def set_web_settings(provider, web_provider=None, max_searches=None, *, before_apply=None):
+def set_web_settings(provider, web_provider=None, max_searches=None, *, model=None, before_apply=None):
     """Validate and store the web-search settings submitted by the Settings page.
 
     ``provider`` is the LLM provider the form selected, because the web-provider
@@ -169,7 +178,7 @@ def set_web_settings(provider, web_provider=None, max_searches=None, *, before_a
     global _selected_web_provider, _selected_max_searches
 
     web_provider = get_llm_web_provider() if web_provider is None else web_provider
-    validate_web_provider(provider, web_provider)
+    validate_web_provider(provider, web_provider, model=model)
     if max_searches is None:
         max_searches = get_llm_max_searches()
     else:
