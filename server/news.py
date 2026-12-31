@@ -3,7 +3,10 @@ import yfinance as yf
 from flask import Blueprint, render_template, request
 from datetime import datetime
 from .favs import get_favorites_or_defaults
-from .equity_market_drivers import load_equity_market_drivers, equity_market_drivers_report_id, equity_market_drivers_reports
+from .equity_market_drivers import (
+    equity_market_drivers_display_report, equity_market_drivers_report_id,
+    equity_market_drivers_reports, load_equity_market_drivers,
+)
 from .table import get_company_name
 
 # refering to url from different module is url_for("news.news")
@@ -12,12 +15,14 @@ dashboard_bp = Blueprint("news", __name__)
 
 @dashboard_bp.route("/news/market-sentiment")
 def equity_market_drivers():
+    payload = load_equity_market_drivers()
     reports = {equity_market_drivers_report_id(report): report
-               for report in equity_market_drivers_reports(load_equity_market_drivers())}
+               for report in equity_market_drivers_reports(payload)}
     selected = request.args.get("report")
     if selected not in reports:
         selected = next(iter(reports), None)
-    return render_template("equity_market_drivers.html", result=reports.get(selected),
+    result = equity_market_drivers_display_report(reports.get(selected), payload)
+    return render_template("equity_market_drivers.html", result=result,
                            reports=reports, selected_report=selected,
                            favorites=get_favorites_or_defaults())
 

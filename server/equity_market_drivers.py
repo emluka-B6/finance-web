@@ -137,6 +137,44 @@ def equity_market_drivers_reports(payload):
     return payload.get("reports") or ([payload["result"]] if payload.get("result") else [])
 
 
+def _with_evidence_issues(report, stages):
+    def candidate_key(row):
+        return tuple(row.get(key) for key in ("direction", "date", "headline", "source_url"))
+
+    issues = {}
+    for stage in stages:
+        for row in stage.get("candidates", []):
+            if row.get("evidence_issues"):
+                issues.setdefault(candidate_key(row), []).extend(row["evidence_issues"])
+    return dict(report, unverified=[
+        dict(row, evidence_issues=list(dict.fromkeys(
+            row.get("evidence_issues", []) + issues.get(candidate_key(row), []))))
+        for row in report.get("unverified", [])
+    ])
+
+
+def equity_market_drivers_display_report(report, payload):
+    """Recover evidence issues for older reports without rewriting the cache."""
+    if not report or not any("evidence_issues" not in row for row in report.get("unverified", [])):
+        return report
+    stages = []
+    for execution in payload.get("executions", []):
+        if execution.get("requested_at") != report["requested_at"]:
+            continue
+        for mode in VerificationMode:
+            filename = execution.get("response_files", {}).get(mode.archive_key)
+            if not filename:
+                continue
+            try:
+                stage = json.loads(Path(filename).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(stage, dict):
+                stages.append(stage)
+        break
+    return _with_evidence_issues(report, stages)
+
+
 def sentiment_execution_key(index, execution):
     return f"sentiment-{record_key(index, execution)}"
 
@@ -412,6 +450,8 @@ def _refresh_equity_market_drivers(now, limits, lookback, minimums, execution):
         report = dict(**factors, id=uuid4().hex, requested_at=execution["requested_at"],
                       first=first.isoformat(), through=today.isoformat())
         report["unverified"] = [item for item in execution["verification"] if item["status"] != "verified"]
+        report = _with_evidence_issues(report, (
+            responses[mode.archive_key] for mode in VerificationMode if mode.archive_key in responses))
         counts = ", ".join(f"{len(items)} {direction}" for direction, items in factors.items())
         shortfalls = [f"{direction}: {len(factors[direction])}/{minimum}"
                       for direction, minimum in minimums.items() if len(factors[direction]) < minimum]

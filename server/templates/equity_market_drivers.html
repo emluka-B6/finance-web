@@ -50,23 +50,27 @@
             <li class="news-item app-empty-state">No factors to display for this direction.</li>
             {% endfor %}
         </ul>
+        {% set candidates = result.unverified | default([]) | selectattr('direction', 'equalto', direction) | list %}
+        {% if candidates %}
+        <details class="p-3" open>
+            <summary>Unverified candidates ({{ candidates | length }})</summary>
+            <p class="news-meta">These claims did not pass source verification and are not included in the factor counts.</p>
+            <ul class="news-list">
+                {% for factor in candidates %}
+                <li class="news-item">
+                    <a class="news-link" href="{{ factor.source_url }}" target="_blank" rel="noopener noreferrer">{{ factor.headline }}</a>
+                    <p class="news-meta mb-0">{{ factor.date }}{% if not factor.evidence_issues %} · {{ factor.status | capitalize }}{% endif %}</p>
+                    {% if factor.evidence_issues %}
+                    <p class="news-meta mb-0">Evidence issues: <strong>{{ factor.evidence_issues | join('; ') }}</strong></p>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endif %}
     </div>
 </section>
 {% endfor %}
-{% if result.unverified %}
-<details class="card app-panel mb-4 p-3">
-    <summary>Unverified candidates ({{ result.unverified | length }})</summary>
-    <p class="news-meta">These claims did not pass source verification and are not included in the factor counts.</p>
-    <ul class="news-list">
-        {% for factor in result.unverified %}
-        <li class="news-item">
-            <a class="news-link" href="{{ factor.source_url }}" target="_blank" rel="noopener noreferrer">{{ factor.headline }}</a>
-            <p class="news-meta">{{ factor.date }} · {{ factor.direction | capitalize }} candidate · {{ factor.status | capitalize }}</p>
-        </li>
-        {% endfor %}
-    </ul>
-</details>
-{% endif %}
 {% endif %}
 
 {% endblock %}
