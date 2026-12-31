@@ -79,7 +79,8 @@ def _verification_summary(verification):
         grouped[item["direction"]].append(dict(
             headline=item["headline"], event_date=item["date"], status=item["status"],
             original_source_url=item["source_url"], verified_source_url=item.get("verified_source_url"),
-            evidence_quote=item.get("passage"),
+            accepted_quote=item.get("accepted_quote", item.get("passage")),
+            **{key: item[key] for key in ("accepted_date_quote",) if key in item},
             **{key: item[key] for key in ("article_status", "evidence_stage", "narrowed_headline",
                                          "source_preference", "http_status", "http_reason") if key in item},
         ))
@@ -224,7 +225,7 @@ def _parse(content, sources, first, today, limits):
             if not isinstance(item, dict):
                 continue
             if not all(isinstance(item.get(key), str) and item[key].strip()
-                       for key in ("date", "headline", "impact", "source_url")):
+                       for key in ("date", "headline", "equity_rationale", "source_url")):
                 continue
             try:
                 event_date = date.fromisoformat(item["date"])
@@ -236,7 +237,7 @@ def _parse(content, sources, first, today, limits):
                 continue
             seen.add(headline.casefold())
             factors.append(dict(date=event_date.isoformat(), headline=headline,
-                                impact=item["impact"].strip(), source_url=url))
+                                 equity_rationale=item["equity_rationale"].strip(), source_url=url))
         result[direction] = sorted(factors, key=lambda factor: factor["date"], reverse=True)[:limit]
         if limit and payload[direction] and not factors:
             raise ValueError(f"No valid recent, sourced {direction} factors in the answer")
@@ -250,7 +251,10 @@ DISCOVER
 Start with broad discovery across major markets and both impact directions.
 Use search terms that can surface several independent developments in one call.
 If only one call is available, use it for discovery, not one named event.
-Use follow-ups to fill coverage gaps or check candidates with incomplete evidence.
+Use intermediate follow-ups to diversify coverage. Use the final follow-up to check
+one strong candidate with incomplete evidence, targeting the issuing institution when
+appropriate. Search neutrally for what actually happened and the event date; do not
+bundle unrelated events or assume a scheduled release occurred.
 
 VERIFY
 Find distinct events dated {first} through {today} inclusive.
@@ -282,7 +286,7 @@ Select the most material well-supported events within each maximum, then sort ea
 array newest first.
 
 EXPLAIN
-Name the event and what changed in the headline. In impact, explain how that change
+Name the event and what changed in the headline. In equity_rationale, explain how that change
 could affect earnings, discount rates, or risk premiums, and note material exceptions.
 Distinguish sourced facts from forward-looking interpretation.
 Price moves are optional context only, never a substitute for the event or evidence
@@ -290,7 +294,7 @@ that it caused the move. Do not predict returns with certainty or invent events.
 
 OUTPUT
 Return only JSON: an object with positive and negative arrays, each item containing
-date (YYYY-MM-DD of the event/development), headline, impact and source_url
+date (YYYY-MM-DD of the event/development), headline, equity_rationale and source_url
 (an exact URL returned by web search that supports the event). Use empty arrays
 when no qualifying factors are found. When search is unavailable or the budget is
 exhausted, stop searching and immediately return that JSON object using only the
@@ -335,11 +339,6 @@ def _build_research_prompt(first, today, limits, minimums, execution, max_search
     prompt = _prefer_research_domains(_research_prompt(first, today, limits, minimums), execution)
     if max_searches is not None:
         prompt += f"\nYou have at most {max_searches} search calls."
-        if max_searches > 1:
-            prompt += (" Use the first call for broad discovery and reserve the final call "
-                       "for the largest evidence or coverage gap. Use any intervening calls "
-                       "to diversify across driver categories. Do not assume a scheduled "
-                       "release has happened or assume its outcome in the search query.")
     return prompt
 
 

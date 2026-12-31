@@ -44,7 +44,7 @@
             <li class="news-item">
                 <a class="news-link" href="{{ factor.source_url }}" target="_blank" rel="noopener noreferrer">{{ factor.headline }}</a>
                 <time class="news-meta" datetime="{{ factor.date }}">{{ factor.date }}</time>
-                <p class="mb-0">{{ factor.impact }}</p>
+                <p class="mb-0">{{ factor.equity_rationale | default(factor.impact) }}</p>
             </li>
             {% else %}
             <li class="news-item app-empty-state">No factors to display for this direction.</li>
@@ -62,7 +62,6 @@
         <li class="news-item">
             <a class="news-link" href="{{ factor.source_url }}" target="_blank" rel="noopener noreferrer">{{ factor.headline }}</a>
             <p class="news-meta">{{ factor.date }} · {{ factor.direction | capitalize }} candidate · {{ factor.status | capitalize }}</p>
-            <p class="mb-0">{{ factor.impact }}</p>
         </li>
         {% endfor %}
     </ul>

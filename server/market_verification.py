@@ -33,7 +33,8 @@ def _build_verification_checks(factors, sources, diagnostics, domains=()):
     for direction, items in factors.items():
         for item in items:
             passages = sources.get(item["source_url"], [])
-            diagnostic = dict(item, direction=direction,
+            diagnostic = dict(headline=item["headline"], date=item["date"],
+                              source_url=item["source_url"], direction=direction,
                               status="missing source text")
             diagnostics.append(diagnostic)
             words = set(re.findall(r"\b\w{4,}\b", item["headline"].lower()))
@@ -55,22 +56,23 @@ def _request_verification(checks, mode):
         "headline's specific development and its event date, not the publication date. "
         "Do not verify forward-looking equity impacts. Omit any ambiguous or unsupported "
         "candidate. Return only a JSON object mapping supported candidate indices "
-        "to one verbatim supporting quotation containing evidence for both the claim "
-        "and date. "
-        + ("Return an object with source_url and quote for each selected alternate. "
-           if mode is VerificationMode.ALTERNATE else "Return each quote as a string. ")
-        + "Never combine passages across URLs. For unsupported candidates you may "
+        "to objects with claim_quote and date_quote, both verbatim from the selected source. "
+        "Use the same quote twice if it supports both. A recap timestamp alone does not "
+        "establish an event date. "
+        + ("Include source_url for each selected alternate. "
+           if mode is VerificationMode.ALTERNATE else "")
+        + "Never combine excerpts across URLs. For unsupported candidates you may "
           "instead return an object containing only a reasons array with applicable codes: "
           "missing_quote, missing_event_date, event_date_mismatch, missing_publication_date. "
         "A missing publication date alone does not invalidate independently dated evidence. "
         "Headlines may paraphrase; the quotation must be verbatim. If only a narrower "
         "headline about the same event and date is supported, return an object with "
-        "narrowed_headline, quote, source_url and reasons. Remove unsupported specifics "
+        "narrowed_headline, claim_quote, date_quote, source_url and reasons. Remove unsupported specifics "
         "without introducing new claims or changing the direction of the driver. "
         "Do not propose narrowing if removing those details undermines the stated impact.\n"
         + json.dumps([dict(index=index, headline=item["headline"], date=item["date"],
-                           source_url=item["source_url"], impact=item.get("impact"),
-                           passages=passages, alternatives=alternatives)
+                           source_url=item["source_url"], equity_rationale=item.get("equity_rationale"),
+                           source_excerpts=passages, alternatives=alternatives)
                       for index, (_, item, passages, alternatives, _) in enumerate(checks)])
     )
     try:
@@ -94,32 +96,43 @@ def _record_evidence_issues(verdict, diagnostic):
         labels[reason] for reason in reasons if isinstance(reason, str) and reason in labels))
 
 
+def _check_quotes(quote, date_quote, passages):
+    normalized, normalized_date = (
+        " ".join(text.split()) if isinstance(text, str) else "" for text in (quote, date_quote)
+    )
+    for text, label, missing in (
+        (normalized, "quote", "no supporting quote returned"),
+        (normalized_date, "date quote", "no event date quote returned"),
+    ):
+        if not text or not any(text in passage for passage in passages):
+            return normalized, normalized_date, f"{label} not found in selected source text" if text else missing
+    return normalized, normalized_date, None
+
+
 def _apply_verification(checks, verdicts, verified, mode=VerificationMode.ORIGINAL):
     for index, (direction, item, passages, alternatives, diagnostic) in enumerate(checks):
-        quote = verdicts.get(str(index))
-        url = item["source_url"]
-        proposal = None
-        if isinstance(quote, dict):
-            proposal = quote.get("narrowed_headline")
-            _record_evidence_issues(quote, diagnostic)
-            url = quote.get("source_url", url)
-            if mode is VerificationMode.ALTERNATE:
-                passages = alternatives.get(url, []) if isinstance(url, str) else []
-            elif url != item["source_url"]:
-                passages = []
-            quote = quote.get("quote")
-        normalized = " ".join(quote.split()) if isinstance(quote, str) else ""
-        diagnostic["proposed_quote"] = quote
-        diagnostic["selected_source_url"] = url
-        if normalized and any(normalized in passage for passage in passages):
-            if isinstance(proposal, str) and proposal.strip() and proposal.strip() != item["headline"]:
-                diagnostic.update(status="partially_supported", narrowed_headline=proposal.strip())
-                continue
-            diagnostic.update(status="verified", passage=normalized, verified_source_url=url)
-            verified[direction].append(dict(item, source_url=url))
-        else:
-            diagnostic["status"] = ("quote not found in selected source text" if normalized
-                                    else "no supporting quote returned")
+        verdict = verdicts.get(str(index))
+        verdict = verdict if isinstance(verdict, dict) else {}
+        _record_evidence_issues(verdict, diagnostic)
+        url = verdict.get("source_url", item["source_url"])
+        if mode is VerificationMode.ALTERNATE:
+            passages = alternatives.get(url, []) if isinstance(url, str) else []
+        elif url != item["source_url"]:
+            passages = []
+
+        quote, date_quote = verdict.get("claim_quote"), verdict.get("date_quote")
+        diagnostic.update(proposed_quote=quote, proposed_date_quote=date_quote, selected_source_url=url)
+        normalized, normalized_date, error = _check_quotes(quote, date_quote, passages)
+        if error:
+            diagnostic["status"] = error
+            continue
+        proposal = verdict.get("narrowed_headline")
+        if isinstance(proposal, str) and (proposal := proposal.strip()) and proposal != item["headline"]:
+            diagnostic.update(status="partially_supported", narrowed_headline=proposal)
+            continue
+        diagnostic.update(status="verified", accepted_quote=normalized,
+                          accepted_date_quote=normalized_date, verified_source_url=url)
+        verified[direction].append(dict(item, source_url=url))
 
 
 def _verify_batch(batch, verified, mode):
@@ -143,7 +156,8 @@ def _verify_batch(batch, verified, mode):
         _apply_verification(check, _request_verification(check, VerificationMode.ORIGINAL), verified)
         diagnostic["narrowed_verification"] = retry
         if retry["status"] == "verified":
-            diagnostic.update(status="verified", passage=retry["passage"], verified_source_url=url)
+            diagnostic.update(status="verified", accepted_quote=retry["accepted_quote"],
+                              accepted_date_quote=retry["accepted_date_quote"], verified_source_url=url)
     for _, _, _, _, diagnostic in batch:
         if mode is VerificationMode.ARTICLE:
             diagnostic["article_status"] = diagnostic["status"]
@@ -187,7 +201,7 @@ def _build_article_checks(checks):
 def _run_stage(checks, batch, responses, verified, mode, skipped):
     attempted = {id(check[-1]): check for check in batch}
     for check in batch:
-        for key in ("proposed_quote", "selected_source_url", "narrowed_verification", "narrowed_headline"):
+        for key in ("proposed_quote", "proposed_date_quote", "selected_source_url", "narrowed_verification", "narrowed_headline"):
             check[-1].pop(key, None)
     try:
         _verify_batch(batch, verified, mode)
@@ -195,11 +209,10 @@ def _run_stage(checks, batch, responses, verified, mode, skipped):
         if responses is not None:
             rows = []
             for direction, item, _, _, diagnostic in checks:
-                row = dict(headline=item["headline"], direction=direction, date=item["date"],
-                           impact=item.get("impact"))
+                row = dict(headline=item["headline"], direction=direction, date=item["date"])
                 if attempt := attempted.get(id(diagnostic)):
-                    row.update(source_url=item["source_url"], passages=attempt[2], alternatives=attempt[3])
-                    for key in ("proposed_quote", "selected_source_url", "narrowed_verification", "narrowed_headline"):
+                    row.update(source_url=item["source_url"], source_excerpts=attempt[2], alternatives=attempt[3])
+                    for key in ("proposed_quote", "proposed_date_quote", "selected_source_url", "narrowed_verification", "narrowed_headline"):
                         if key in diagnostic:
                             row[key] = diagnostic[key]
                 if diagnostic["status"] == "verified":

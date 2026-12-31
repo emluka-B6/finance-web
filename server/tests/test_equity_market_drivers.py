@@ -33,7 +33,7 @@ def test_refresh_heartbeat_reports_phase_and_stops(monkeypatch):
 def accept_evidence(monkeypatch):
     def verify(prompt):
         checks = json.loads(prompt.split("\n", 1)[1])
-        return json.dumps({check["index"]: check["passages"][0] for check in checks})
+        return json.dumps({check["index"]: dict.fromkeys(("claim_quote", "date_quote"), check["source_excerpts"][0]) for check in checks})
 
     monkeypatch.setattr(verification, "_query_chat", verify)
 
@@ -95,7 +95,7 @@ def test_previous_report_can_be_selected(client, tmp_path, monkeypatch, accept_e
 
     def answer(headline):
         return json.dumps({"positive": [{"date": day, "headline": headline,
-                                         "impact": "Potential upside", "source_url": url}], "negative": []})
+                                         "equity_rationale": "Potential upside", "source_url": url}], "negative": []})
 
     old = dict(json.loads(answer("Previous headline")), requested_at=f"{day}T00:00:00",
                first=day, through=day)
@@ -145,7 +145,7 @@ def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkey
 
     def event(headline, days_ago, url=source):
         return dict(headline=headline, date=(today - timedelta(days=days_ago)).isoformat(),
-                    impact="May affect global equities", source_url=url)
+                    equity_rationale="May affect global equities", source_url=url)
 
     answer = {
         "positive": [event("Older upside", 1), event("Newest upside", 0), event("Too old", 3)],
@@ -211,7 +211,7 @@ def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
         calls.append("search")
         text = f"Inflation eased on {date.today()}."
         answer = json.dumps(dict(positive=[dict(date=date.today().isoformat(), headline="Inflation eased",
-                                                impact="May support equities", source_url=url)], negative=[]))
+                                                equity_rationale="May support equities", source_url=url)], negative=[]))
         return f"```json\n{answer}\n```", [], [{"url": url, "text": text}]
 
     def verify(prompt):
@@ -237,7 +237,7 @@ def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
     assert json.loads((tmp_path / files["verification"]).read_text()) == {
         "positive": [{"headline": "Inflation eased", "event_date": date.today().isoformat(),
                       "status": "invalid verifier response", "original_source_url": url,
-                      "verified_source_url": None, "evidence_quote": None}],
+                      "verified_source_url": None, "accepted_quote": None}],
         "negative": [],
     }
 
@@ -260,7 +260,7 @@ def test_verification_archive_groups_evidence_and_prunes_raw_replies(tmp_path):
         "positive": [],
         "negative": [{"headline": "A downside event", "event_date": "2026-12-21",
                       "status": "verified", "original_source_url": original,
-                      "verified_source_url": alternate, "evidence_quote": quote}],
+                      "verified_source_url": alternate, "accepted_quote": quote}],
     }
     assert set(files) == {"verification", "verification_raw"}
     assert not list(tmp_path.glob("*_1.*"))
@@ -310,12 +310,38 @@ def test_evidence_gate_checks_quote_provenance_and_filters_unsupported_events(mo
     third = dict(first, headline="Invented event")
     quote = "Inflation eased on 2026-12-18."
     sources = {first["source_url"]: [quote], second["source_url"]: ["Rates held steady."]}
-    monkeypatch.setattr(verification, "_query_chat", lambda prompt: json.dumps({"0": quote, "1": quote}))
+    monkeypatch.setattr(verification, "_query_chat", lambda prompt: json.dumps({index: dict(claim_quote=quote, date_quote=quote) for index in ("0", "1")}))
     execution = {}
     assert sentiment._verify_factors({"positive": [first, second, third], "negative": []},
                                      sources, execution) == {"positive": [first], "negative": []}
-    assert execution["verification"][0]["passage"] == quote
+    assert execution["verification"][0]["accepted_quote"] == quote
     assert all(item["status"] != "verified" for item in execution["verification"][1:])
+
+
+def test_verification_checks_separate_quotes_and_omits_rationale(monkeypatch):
+    url = "https://example.com/release"
+    event = dict(headline="Central bank raises rates", date="2026-12-18",
+                 source_url=url, equity_rationale="Higher discount rates may weigh on equities.")
+    claim = "The central bank raised its policy rate."
+    event_date = "The decision was announced on December 18, 2026."
+    checks = {"positive": [event], "negative": []}
+    execution = {}
+    responses = {}
+    monkeypatch.setattr(verification, "_query_chat", lambda _: json.dumps({
+        "0": dict(claim_quote=claim, date_quote=event_date)}))
+    assert verification._verify_factors(checks, {url: [claim, event_date]}, execution, responses) == checks
+    diagnostic = execution["verification"][0]
+    assert diagnostic["accepted_quote"] == claim
+    assert diagnostic["accepted_date_quote"] == event_date
+    assert "equity_rationale" not in diagnostic
+    assert "equity_rationale" not in responses["verification_original_excerpts"]["candidates"][0]
+    rejected = {}
+    verified = {"positive": []}
+    verification._apply_verification(
+        [("positive", event, [claim], {"https://example.org": [event_date]}, rejected)],
+        {"0": dict(claim_quote=claim, date_quote=event_date)}, verified)
+    assert rejected["status"] == "date quote not found in selected source text"
+    assert verified == {"positive": []}
 
 
 def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
@@ -337,9 +363,9 @@ def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
     def verify(prompt):
         prompts.append(json.loads(prompt.split("\n", 1)[1]))
         if len(prompts) == 1:
-            return json.dumps({"1": steady_quote, "0": {"reasons": [
+            return json.dumps({"1": dict(claim_quote=steady_quote, date_quote=steady_quote), "0": {"reasons": [
                 "missing_quote", "missing_event_date", "missing_publication_date"]}})
-        return json.dumps({"0": {"source_url": alternate, "quote": quote}})
+        return json.dumps({"0": {"source_url": alternate, "claim_quote": quote, "date_quote": quote}})
 
     monkeypatch.setattr(verification, "_query_chat", verify)
     execution = {}
@@ -350,7 +376,7 @@ def test_evidence_gate_accepts_quote_from_retrieved_alternate(monkeypatch):
     assert result["negative"] == [accepted, dict(event, source_url=alternate)]
     assert all(not candidate["alternatives"] for candidate in prompts[0])
     assert [candidate["headline"] for candidate in prompts[1]] == [event["headline"]]
-    assert prompts[1][0]["passages"] == []
+    assert prompts[1][0]["source_excerpts"] == []
     assert set(responses) == {mode.archive_key for mode in verification.VerificationMode}
     candidates = responses["verification_original_excerpts"]["candidates"]
     assert [entry["headline"] for entry in candidates] == [event["headline"], accepted["headline"]]
@@ -381,11 +407,11 @@ def test_article_pass_finds_late_evidence_without_sending_whole_page(monkeypatch
         prompts.append(batch)
         if len(prompts) == 1:
             return "{}"
-        passages = batch[0]["passages"]
+        passages = batch[0]["source_excerpts"]
         assert len(passages) <= 4
         assert sum(map(len, passages)) <= 6000
         assert any(quote in passage for passage in passages)
-        return json.dumps({"0": quote})
+        return json.dumps({"0": dict(claim_quote=quote, date_quote=quote)})
 
     monkeypatch.setattr(verification, "_query_chat", verify)
     execution, responses = {}, {}
@@ -402,8 +428,8 @@ def test_partial_headline_requires_second_verdict(monkeypatch, confirmed):
     event = dict(headline="Central bank cuts rates by 50 basis points", date="2026-12-18", source_url=url)
     quote = "The central bank lowered rates on December 18, 2026."
     narrower = "Central bank cuts rates"
-    replies = iter([{"0": {"narrowed_headline": narrower, "quote": quote, "source_url": url}},
-                    {"0": quote} if confirmed else {}])
+    replies = iter([{"0": {"narrowed_headline": narrower, "claim_quote": quote, "date_quote": quote, "source_url": url}},
+                    {"0": dict(claim_quote=quote, date_quote=quote)} if confirmed else {}])
     monkeypatch.setattr(verification, "_query_chat", lambda prompt: json.dumps(next(replies)))
 
     def forbidden(url):
@@ -421,6 +447,6 @@ def test_partial_headline_requires_second_verdict(monkeypatch, confirmed):
         assert (article["status"], article["http_status"], article["http_reason"]) == (
             "fetch failed", 403, "Forbidden")
     original = responses["verification_original_excerpts"]["candidates"][0]
-    assert original["passages"] == [quote]
+    assert original["source_excerpts"] == [quote]
     assert original["proposed_quote"] == quote
     assert original["narrowed_headline"] == narrower
