@@ -237,7 +237,7 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch,
         chat_calls.append((messages, tools, tool_choice))
         return {"role": "assistant", "content": "ok"}
 
-    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search):
+    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search, on_final_turn=None):
         seen.update(
             prompt=prompt, chat=chat, provider=provider, max_searches=max_searches
         )
@@ -272,7 +272,7 @@ def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
 
     seen = {}
 
-    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search):
+    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search, on_final_turn=None):
         seen["max_searches"] = max_searches
         return "ok"
 

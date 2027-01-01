@@ -24,6 +24,15 @@ _PROGRESS_INTERVAL = 30
 
 
 def _log_refresh_progress(execution, started, message):
+    searches = execution.get("search_requests", [])
+    if "status" in execution:
+        counts = "/".join(str(len(entry["returned_urls"])) if "returned_urls" in entry else "?"
+                          for entry in searches) or "none"
+        message += (f"; evidence={execution['evidence_status']}; "
+                    f"candidates={execution.get('candidate_count', 'not_run')}; "
+                    f"verified={execution.get('verified_counts', 'not_run')}; results={counts}")
+        if turn := execution.get("final_turn"):
+            message += f"; final_turn={json.dumps(turn, ensure_ascii=True)}"
     print(
         f"[Equity Market Drivers {execution['run_id']}] {message}; "
         f"phase={execution['phase']}, elapsed={time.monotonic() - started:.0f}s, "
@@ -232,28 +241,43 @@ def _minimums(limits):
 class AnswerFormatError(ValueError):
     """The model did not return the requested JSON structure."""
 
+    def __init__(self, message, kind="invalid_schema"):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _log_answer_preview(execution, content, kind):
+    execution["research_answer_kind"] = kind
+    preview = json.dumps((content or "")[:200], ensure_ascii=True)[1:-1][:200]
+    print(f"[Equity Market Drivers {execution['run_id']}] research_answer={kind}; "
+          f"preview=\"{preview}\"", flush=True)
+
 
 def _decode_answer(content, limits):
     text = (content or "").strip()
     candidates = [text, *re.findall(r"```(?:json)?\s*(.*?)```", text, re.I | re.S)]
+    decoded = False
     for candidate in candidates:
-        start = candidate.find("{")
+        candidate = candidate.strip()
+        start = 0 if candidate.startswith("[") else candidate.find("{")
         if start < 0:
             continue
         try:
             payload, _ = json.JSONDecoder().raw_decode(candidate[start:])
         except json.JSONDecodeError:
             continue
+        decoded = True
         if isinstance(payload, dict) and all(isinstance(payload.get(key), list) for key in limits):
             return payload
     if not text:
-        raise AnswerFormatError("Web search completed, but the model returned no final answer.")
+        raise AnswerFormatError("Web search completed, but the model returned no final answer.", "empty_content")
     raise AnswerFormatError(
-        f"Final reply ({len(text)} characters) did not contain a JSON object with positive and negative arrays."
+        f"Final reply ({len(text)} characters) did not contain a JSON object with positive and negative arrays.",
+        "invalid_schema" if decoded else "invalid_json",
     )
 
 
-def _parse(content, sources, first, today, limits):
+def _parse(content, sources, first, today, limits, *, execution=None):
     payload = _decode_answer(content, limits)
     result = {}
     for direction, limit in limits.items():
@@ -278,7 +302,11 @@ def _parse(content, sources, first, today, limits):
                                  equity_rationale=item["equity_rationale"].strip(), source_url=url))
         result[direction] = sorted(factors, key=lambda factor: factor["date"], reverse=True)[:limit]
         if limit and payload[direction] and not factors:
-            raise ValueError(f"No valid recent, sourced {direction} factors in the answer")
+            raise AnswerFormatError(f"No valid recent, sourced {direction} factors in the answer",
+                                    "candidates_rejected")
+    if execution is not None and not any(result.values()):
+        _log_answer_preview(execution, content, "candidates_rejected" if any(payload[key] for key in limits)
+                            else "valid_empty_arrays")
     return result
 
 
@@ -358,11 +386,18 @@ def _build_research_prompt(first, today, limits, minimums, execution, max_search
 
 def _search_market_drivers(prompt, provider, max_searches, first, today, execution, responses):
     execution["phase"] = f"{provider} search / {execution['model']} research synthesis"
-    content, cited, searched = _query_with_web_search(
-        prompt, web_provider=provider, max_searches=max_searches, include_source_text=True,
-        search_trace=execution.setdefault("search_requests", []),
-        **_research_search_options(provider, first, today),
-    )
+    try:
+        content, cited, searched = _query_with_web_search(
+            prompt, web_provider=provider, max_searches=max_searches, include_source_text=True,
+            search_trace=execution.setdefault("search_requests", []),
+            final_turn=execution.setdefault("final_turn", {}),
+            **_research_search_options(provider, first, today),
+        )
+    except RuntimeError as exc:
+        if str(exc) != "Model returned no final answer after a tool-free retry":
+            raise
+        _log_answer_preview(execution, "", "empty_content")
+        raise AnswerFormatError(str(exc), "empty_content") from exc
     responses["research"] = content
     execution["phase"] = "research answer parsing"
     execution["cited_urls"] = [entry["url"] for entry in cited if entry.get("url")]
@@ -379,12 +414,16 @@ def _research_factors(first, today, limits, minimums, execution, responses):
     prompt = _build_research_prompt(first, today, limits, minimums, execution, max_searches)
     content, sources, passages = _search_market_drivers(
         prompt, provider, max_searches, first, today, execution, responses)
-    factors = _parse(content, sources, first, today, limits)
+    try:
+        factors = _parse(content, sources, first, today, limits, execution=execution)
+    except AnswerFormatError as exc:
+        _log_answer_preview(execution, content, exc.kind)
+        raise
+    execution["candidate_count"] = sum(map(len, factors.values()))
     if not sources:
         raise EvidenceError("Web search returned no sources.")
     execution["stage"] = "verification"
     execution["phase"] = "verification"
-    execution["candidate_count"] = sum(map(len, factors.values()))
     return _verify_factors(factors, passages, execution, responses)
 
 
@@ -429,6 +468,7 @@ def _refresh_equity_market_drivers(now, limits, lookback, minimums, execution):
         report = _with_evidence_issues(report, (
             responses[mode.archive_key] for mode in VerificationMode if mode.archive_key in responses))
         counts = ", ".join(f"{len(items)} {direction}" for direction, items in factors.items())
+        execution["verified_counts"] = counts
         shortfalls = [f"{direction}: {len(factors[direction])}/{minimum}"
                       for direction, minimum in minimums.items() if len(factors[direction]) < minimum]
         if shortfalls:

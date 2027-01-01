@@ -56,7 +56,7 @@ def test_minimum_targets_default_and_validate_against_maximum(monkeypatch):
     ("tavily", 2, "week"),
     ("tavily", 3, "week"),
 ])
-def test_research_prompt_and_freshness(monkeypatch, tmp_path, provider, lookback, time_range):
+def test_research_prompt_and_freshness(monkeypatch, tmp_path, capsys, provider, lookback, time_range):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
     monkeypatch.setattr(sentiment, "get_llm_web_provider", lambda: provider)
@@ -73,7 +73,7 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, provider, lookback
     )
     (prompt, options), = calls
     payload = sentiment.load_equity_market_drivers()
-    expected = dict(web_provider=provider, max_searches=1, include_source_text=True, search_trace=[])
+    expected = dict(web_provider=provider, max_searches=1, include_source_text=True, search_trace=[], final_turn={})
     if provider == "parallel":
         expected.update(after_date=payload["result"]["first"], live=True)
     else:
@@ -83,6 +83,9 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, provider, lookback
     assert "broad discovery" in prompt
     assert "2–5 positive" in prompt and "3–4 negative" in prompt
     assert "positive: 0/2, negative: 0/3" in payload["executions"][0]["detail"]
+    console = capsys.readouterr().out
+    assert "research_answer=valid_empty_arrays" in console
+    assert "evidence=below_target; candidates=0; verified=0 positive, 0 negative" in console
 
 
 def test_previous_report_can_be_selected(client, tmp_path, monkeypatch, accept_evidence):

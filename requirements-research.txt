@@ -1,1 +1,1 @@
-llm-research @ git+https://github.com/emluka-B6/llm_research.git@e8698ff8343e52fbb02a47d2c3ed260767e633c9
+llm-research @ git+https://github.com/emluka-B6/llm_research.git@5944473c1f7d103a93fcc846fe377f207889a128

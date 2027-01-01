@@ -262,7 +262,7 @@ def _query_chat(prompt):
 #
 def _query_with_external_web_search(
     prompt, *, web_provider=None, max_searches=None, search_trace=None,
-    include_source_text=False, **search_options,
+    include_source_text=False, final_turn=None, **search_options,
 ):
     """Run model-driven external search and return the app's answer tuple."""
     bound = web_search.bind_provider(
@@ -271,8 +271,9 @@ def _query_with_external_web_search(
     )
     if max_searches is None:
         max_searches = get_llm_max_searches()
+    turn_options = {"on_final_turn": final_turn.update} if final_turn is not None else {}
     answer = search_runner.LlmSearchRunner(_llm_provider(), bound).tool_call(
-        prompt, max_searches=max_searches, include_source_text=include_source_text,
+        prompt, max_searches=max_searches, include_source_text=include_source_text, **turn_options,
     )
     return _search_answer_tuple(answer)
 
@@ -282,14 +283,14 @@ def _search_answer_tuple(answer):
 
 
 def _query_with_web_search(prompt, *, web_provider=None, max_searches=None,
-                           search_trace=None, **search_options):
+                           search_trace=None, final_turn=None, **search_options):
     """Dispatch to native or model-driven external web search."""
     web_provider = web_provider or get_llm_web_provider()
     if web_provider == "native":
         return _query_with_native_web_search(prompt, search_trace=search_trace)
     return _query_with_external_web_search(
         prompt, web_provider=web_provider, max_searches=max_searches,
-        search_trace=search_trace, **search_options,
+        search_trace=search_trace, final_turn=final_turn, **search_options,
     )
 
 
