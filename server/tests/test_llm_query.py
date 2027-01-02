@@ -21,27 +21,23 @@ from llm_research import llm_responses
 from llm_research.models import LlmAnswer, SearchResponse, SearchResult
 
 
-def test_external_search_uses_shared_trace_collector(monkeypatch):
+def test_external_search_forwards_observer(monkeypatch):
+    from llm_research.search_events import FinalTurnRecorded
+
+    event = FinalTurnRecorded("tools_available", True)
+
     class Provider:
-        def tool_call(self, prompt, bound, *, max_searches, on_search):
-            on_search(bound.run_search(prompt, max_results=2))
+        def tool_call(self, prompt, bound, *, max_searches, run):
+            run.observer(event)
             return "answer"
 
     monkeypatch.setattr(llm, "_llm_provider", Provider)
-    monkeypatch.setattr(llm.web_search.BoundProvider, "_run_raw_search", lambda *a, **kw: {})
-    monkeypatch.setattr(
-        llm.web_search.BoundProvider, "to_response",
-        lambda self, payload: SearchResponse((SearchResult("Example", "https://example.com", "body"),)),
-    )
-    trace = []
+    events = []
     content, _, _ = llm._query_with_external_web_search(
-        "query", web_provider="tavily", max_searches=1, search_trace=trace,
+        "query", web_provider="tavily", max_searches=1, observer=events.append,
     )
     assert content == "answer"
-    assert trace == [{
-        "provider": "tavily", "query": "query", "options": {"max_results": 2},
-        "returned_urls": ["https://example.com"],
-    }]
+    assert events == [event]
 
 import server.llm as llm
 import server.llm_web as llm_web
@@ -237,14 +233,14 @@ def test_query_with_web_search_uses_external_provider_when_selected(monkeypatch,
         chat_calls.append((messages, tools, tool_choice))
         return {"role": "assistant", "content": "ok"}
 
-    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search, on_final_turn=None):
+    def fake_answer(prompt, chat, provider, max_searches=1, *, run):
         seen.update(
             prompt=prompt, chat=chat, provider=provider, max_searches=max_searches
         )
         # The runner passes its adapter's ``chat`` method, which must forward to
         # this module's chat turn (auth/URL/model stay in the server).
         seen["chat_result"] = chat([{"role": "user", "content": "echo"}])
-        on_search(SearchResponse(results=(SearchResult(title="GPW", url=url, text="body"),)))
+        run.responses.append(SearchResponse(results=(SearchResult(title="GPW", url=url, text="body"),)))
         return '["PKO.WA"]'
 
     monkeypatch.setattr(llm, "_chat_turn", fake_chat_turn)
@@ -272,7 +268,7 @@ def test_query_with_external_web_search_forwards_configured_budget(monkeypatch):
 
     seen = {}
 
-    def fake_answer(prompt, chat, provider, max_searches=1, *, on_search, on_final_turn=None):
+    def fake_answer(prompt, chat, provider, max_searches=1, *, run):
         seen["max_searches"] = max_searches
         return "ok"
 

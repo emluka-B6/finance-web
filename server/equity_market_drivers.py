@@ -1,3 +1,4 @@
+from llm_research import search_events
 """Scheduled, web-grounded global equity market research."""
 import json
 import logging
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .market_verification import EvidenceError, VerificationMode, _verify_factors
-from .llm import _query_with_web_search, get_llm_model
+from .llm import _query_with_external_web_search, _query_with_native_web_search, get_llm_model
 from .llm_web import LLM_USE_WEB_SEARCH, get_llm_max_searches, get_llm_web_provider
 from .diagnostics import diagnostics_lock, record_key
 from .wig20 import RefreshSchedule
@@ -100,7 +101,7 @@ def _prune_response_archives(directory):
     groups = {}
     for path in directory.iterdir():
         stage, _, key = path.stem.partition("_")
-        for raw_stage in _RAW_VERIFICATION_STAGES:
+        for raw_stage in _RAW_VERIFICATION_STAGES | {"research_tool_payloads"}:
             if path.stem.startswith(f"{raw_stage}_"):
                 stage, key = "verification", path.stem[len(raw_stage) + 1:]
                 break
@@ -385,15 +386,50 @@ def _build_research_prompt(first, today, limits, minimums, execution, max_search
     return prompt
 
 
-def _search_market_drivers(prompt, provider, max_searches, first, today, execution, responses):
+def _research_observer(execution, payloads):
+    requests = execution.setdefault("search_requests", [])
+    by_id = {}
+
+    def observe(event):
+        if isinstance(event, search_events.SearchStarted):
+            entry = dict(search_id=event.search_id, provider=event.provider, 
+                         query=event.query, options=dict(event.options))
+            requests.append(entry)
+            by_id[event.search_id] = entry
+        elif isinstance(event, search_events.SearchFinished):
+            entry = by_id[event.search_id]
+            if event.outcome == "completed":
+                entry.update(returned_urls=list(event.returned_urls), 
+                             result_count=event.result_count)
+            else:
+                entry["exception_type"] = event.exception_type
+        elif isinstance(event, search_events.SearchResultPrepared):
+            payloads.append(dict(search_id=event.search_id, 
+                                 tool_payload=event.tool_payload))
+        elif isinstance(event, search_events.FinalTurnRecorded):
+            execution["final_turn"] = dict(trigger=event.trigger, 
+                                           tools_enabled=event.tools_enabled,
+                                           finish_reason=event.finish_reason)
+            for key in ("response_status", "incomplete_reason"):
+                if (value := getattr(event, key)) is not None:
+                    execution["final_turn"][key] = value
+
+    return observe
+
+
+def _search_market_drivers(prompt, provider, max_searches, first, today, execution, responses, payloads):
     execution["phase"] = f"{provider} search / {execution['model']} research synthesis"
     try:
-        content, cited, searched = _query_with_web_search(
-            prompt, web_provider=provider, max_searches=max_searches, include_source_text=True,
-            search_trace=execution.setdefault("search_requests", []),
-            final_turn=execution.setdefault("final_turn", {}),
-            **_research_search_options(provider, first, today),
-        )
+        if provider == "native":
+            content, cited, searched = _query_with_native_web_search(
+                prompt, search_trace=execution.setdefault("search_requests", []),
+            )
+        else:
+            content, cited, searched = _query_with_external_web_search(
+                prompt, web_provider=provider, max_searches=max_searches, include_source_text=True,
+                observer=_research_observer(execution, payloads),
+                **_research_search_options(provider, first, today),
+            )
     except RuntimeError as exc:
         if str(exc) != "Model returned no final answer after a tool-free retry":
             raise
@@ -413,14 +449,24 @@ def _research_factors(first, today, limits, minimums, execution, responses):
     max_searches = None if provider == "native" else get_llm_max_searches()
     execution.update(web_provider=provider, max_searches=max_searches)
     prompt = _build_research_prompt(first, today, limits, minimums, execution, max_searches)
-    content, sources, passages = _search_market_drivers(
-        prompt, provider, max_searches, first, today, execution, responses)
+    payloads = []
+    try:
+        content, sources, passages = _search_market_drivers(
+            prompt, provider, max_searches, first, today, execution, responses, payloads)
+    except AnswerFormatError:
+        if payloads:
+            responses["research_tool_payloads"] = {"searches": payloads}
+        raise
     try:
         factors = _parse(content, sources, first, today, limits, execution=execution)
     except AnswerFormatError as exc:
         _log_answer_preview(execution, content, exc.kind)
+        if payloads:
+            responses["research_tool_payloads"] = {"searches": payloads}
         raise
     execution["candidate_count"] = sum(map(len, factors.values()))
+    if not execution["candidate_count"] and payloads:
+        responses["research_tool_payloads"] = {"searches": payloads}
     if not sources:
         raise EvidenceError("Web search returned no sources.")
     execution["stage"] = "verification"

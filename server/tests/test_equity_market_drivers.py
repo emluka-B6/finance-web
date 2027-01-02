@@ -50,6 +50,19 @@ def test_minimum_targets_default_and_validate_against_maximum(monkeypatch):
         sentiment._minimums(limits)
 
 
+@pytest.mark.parametrize("minimums, limits, expected", [
+    ({"positive": 2, "negative": 3}, {"positive": 5, "negative": 4},
+     "Aim for 2–5 positive and 3–4 negative drivers."),
+    ({"positive": 0, "negative": 1}, {"positive": 0, "negative": 6},
+     "Aim for 0–0 positive and 1–6 negative drivers."),
+])
+def test_research_prompt_formats_dates_and_factor_ranges(minimums, limits, expected):
+    prompt = sentiment._research_prompt(date(2026, 12, 31), date(2027, 1, 2), limits, minimums)
+    rendered = " ".join(prompt.split())
+    assert "dated 2026-12-31 through 2027-01-02 inclusive" in rendered
+    assert expected in rendered
+
+
 @pytest.mark.parametrize("provider, lookback, time_range", [
     ("parallel", 3, None),
     ("tavily", 1, "day"),
@@ -62,18 +75,25 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, capsys, provider, 
     monkeypatch.setattr(sentiment, "get_llm_web_provider", lambda: provider)
     monkeypatch.setattr(sentiment, "get_llm_max_searches", lambda: 1)
     calls = []
+    tool_payload = '{"results":[{"content":"private diagnostic excerpt"}]}'
 
     def search(prompt, **kwargs):
         calls.append((prompt, kwargs))
+        observe = kwargs["observer"]
+        events = sentiment.search_events
+        observe(events.SearchStarted(1, provider, "discovery", {}))
+        observe(events.SearchFinished(1, "completed", ("https://example.com/news",), 1))
+        observe(events.SearchResultPrepared(1, tool_payload))
         return '{"positive": [], "negative": []}', [], [{"url": "https://example.com/news", "text": "News"}]
 
-    monkeypatch.setattr(sentiment, "_query_with_web_search", search)
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search", search)
     sentiment.refresh_equity_market_drivers(
         {"positive": 5, "negative": 4}, lookback, minimums={"positive": 2, "negative": 3}
     )
     (prompt, options), = calls
     payload = sentiment.load_equity_market_drivers()
-    expected = dict(web_provider=provider, max_searches=1, include_source_text=True, search_trace=[], final_turn={})
+    assert callable(options.pop("observer"))
+    expected = dict(web_provider=provider, max_searches=1, include_source_text=True)
     if provider == "parallel":
         expected.update(after_date=payload["result"]["first"], live=True)
     else:
@@ -84,8 +104,34 @@ def test_research_prompt_and_freshness(monkeypatch, tmp_path, capsys, provider, 
     assert "2–5 positive" in prompt and "3–4 negative" in prompt
     assert "positive: 0/2, negative: 0/3" in payload["executions"][0]["detail"]
     console = capsys.readouterr().out
+    assert "private diagnostic excerpt" not in console
+    archive = payload["executions"][0]["response_files"]["research_tool_payloads"]
+    with open(archive, encoding="utf-8") as handle:
+        assert json.load(handle) == {"searches": [{"search_id": 1, "tool_payload": tool_payload}]}
     assert "research_answer=valid_empty_arrays" in console
     assert "evidence=below_target; candidates=0; verified=0 positive, 0 negative" in console
+
+
+def test_market_research_native_search_receives_only_trace(monkeypatch):
+    execution = {"model": "test-model"}
+    responses = {}
+    reply = '{"positive": [], "negative": []}'
+
+    def native(prompt, *, search_trace):
+        assert prompt == "Research prompt"
+        assert search_trace is execution["search_requests"]
+        return reply, [], []
+
+    def unexpected_external(*args, **kwargs):
+        pytest.fail("Native market research must not call external search")
+
+    monkeypatch.setattr(sentiment, "_query_with_native_web_search", native)
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search", unexpected_external)
+    day = date(2027, 1, 2)
+    assert sentiment._search_market_drivers(
+        "Research prompt", "native", None, day, day, execution, responses, [],
+    ) == (reply, set(), {})
+    assert responses["research"] == reply
 
 
 def test_previous_report_can_be_selected(client, tmp_path, monkeypatch, accept_evidence):
@@ -103,7 +149,7 @@ def test_previous_report_can_be_selected(client, tmp_path, monkeypatch, accept_e
     old = dict(json.loads(answer("Previous headline")), requested_at=f"{day}T00:00:00",
                first=day, through=day)
     sentiment._save({"result": old})
-    monkeypatch.setattr(sentiment, "_query_with_web_search",
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search",
                         lambda prompt, **kwargs: (answer("Latest headline"), [],
                                                   [{"url": url, "text": f"Latest headline on {day}"}]))
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
@@ -154,7 +200,7 @@ def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkey
         "positive": [event("Older upside", 1), event("Newest upside", 0), event("Too old", 3)],
         "negative": [event("Downside driver", 1), event("Invalid source", 0, "javascript:bad")],
     }
-    monkeypatch.setattr(sentiment, "_query_with_web_search",
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search",
                         lambda prompt, **kwargs: (json.dumps(answer), [],
                                                   [{"url": source, "text": json.dumps(answer)}]))
     limits = {"positive": 1, "negative": 5}
@@ -171,7 +217,7 @@ def test_research_filters_sorts_and_preserves_result_on_failure(tmp_path, monkey
     assert saved["executions"] == []
     assert saved["reports"] == payload["reports"]
     assert not sentiment._needs_startup_refresh(saved, latest_slot=payload["last_attempt"])
-    monkeypatch.setattr(sentiment, "_query_with_web_search",
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search",
                         lambda prompt, **kwargs: (json.dumps(answer), [], [{"url": source}]))
     sentiment.refresh_equity_market_drivers(limits, 3)
     assert sentiment.load_equity_market_drivers()["result"] == payload["result"]
@@ -222,7 +268,7 @@ def test_verification_failure_preserves_both_replies(tmp_path, monkeypatch):
         calls.append("verify")
         return "not JSON"
 
-    monkeypatch.setattr(sentiment, "_query_with_web_search", search)
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search", search)
     monkeypatch.setattr(verification, "_query_chat", verify)
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
     assert calls == ["search", "verify"]
@@ -272,7 +318,7 @@ def test_verification_archive_groups_evidence_and_prunes_raw_replies(tmp_path):
 def test_empty_final_answer_reports_specific_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(tmp_path / "sentiment.json"))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
-    monkeypatch.setattr(sentiment, "_query_with_web_search",
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search",
                         lambda prompt, **kwargs: ("  ", [], [{"url": "https://example.com/news"}]))
     sentiment.refresh_equity_market_drivers({"positive": 5, "negative": 5}, 3)
     execution = sentiment.load_equity_market_drivers()["executions"][0]
@@ -284,7 +330,7 @@ def test_response_archive_retains_three_runs_without_repair(tmp_path, monkeypatc
     cache = tmp_path / "sentiment.json"
     monkeypatch.setenv("MARKET_SENTIMENT_CACHE_FILE", str(cache))
     monkeypatch.setattr(sentiment, "LLM_USE_WEB_SEARCH", True)
-    monkeypatch.setattr(sentiment, "_query_with_web_search",
+    monkeypatch.setattr(sentiment, "_query_with_external_web_search",
                         lambda *args, **kwargs: ("Research prose\n\nMore prose\n", [],
                                                  [{"url": "https://example.com"}]))
     def unexpected_chat(prompt):
